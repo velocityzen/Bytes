@@ -15,7 +15,9 @@ public final class ByteReader {
     /// together with the text, so the parser must read both.
     public static let defaultLimit = 16 * 1024 * 1024
     /// The lowest cost of one read, in bytes. Even a short read takes a system call.
-    static let minimumCost = 512
+    ///
+    /// Use it to choose a limit for a parser that reads many short parts.
+    public static let minimumCost = 512
 
     /// The size of the file, in bytes.
     public let size: Int

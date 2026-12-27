@@ -94,6 +94,8 @@ extension RawSpan {
                         case 0xFFFE: String(utf16: extracting(2...), .littleEndian)
                         default: String(utf16: self, .bigEndian)
                     }
+                // On Linux, Foundation stops the program if there are no bytes in some encodings
+                case _ where beforeNUL.isEmpty: nil
                 default: beforeNUL.withUnsafeBytes { unsafe String(bytes: $0, encoding: encoding) }
             }
         return decoded.map(\.trimmed).flatMap { $0.isEmpty ? nil : $0 }

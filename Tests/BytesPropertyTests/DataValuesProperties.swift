@@ -235,7 +235,8 @@ struct DataValuesProperties {
                         Self.referenceText(
                             Array(bytes.dropFirst(bytes.starts(with: [0xFE, 0xFF]) ? 2 : 0)),
                             .bigEndian)
-                    default: String(data: start, encoding: encoding)
+                    // On Linux, Foundation stops the program for no bytes in Windows-1252
+                    default: start.isEmpty ? nil : String(data: start, encoding: encoding)
                 }
             #expect(
                 (text ?? "")

@@ -25,8 +25,11 @@ public final class ByteReader {
 
     /// The size of the file, in bytes.
     public let size: Int
-    /// The cost that is left for later reads, in bytes.
+    /// The cost that is left for later reads, in bytes. It has no use if there is an ``owner``.
     private var budget: Int
+    /// The reader that pays for the reads of this one. A reader over a part in memory has one, so
+    /// that the whole file has one limit.
+    private let owner: ByteReader?
     /// The parts of the source that later reads can take without a call to `fill`.
     ///
     /// Parsers go back to the same few headers again and again, and those can be far from each
@@ -58,21 +61,32 @@ public final class ByteReader {
     ///     for a source whose parts come from readers with limits of their own.
     ///   - windowSize: The number of bytes to read ahead. The default is zero, for a source
     ///     where each byte has a cost.
+    ///   - owner: The reader that pays for the reads, in place of the limit.
     ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
     init(
-        size: Int, limit: Int = .max, windowSize: Int = 0,
+        size: Int, limit: Int = .max, windowSize: Int = 0, owner: ByteReader? = nil,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, ReadError>
     ) {
         self.size = size
         self.budget = limit
+        self.owner = owner
         self.windowSize = windowSize
         self.fill = fill
     }
 
     /// Creates a reader over bytes in memory.
     public convenience init(_ data: Data, limit: Int = defaultLimit) {
-        self.init(size: data.count, limit: limit) { _, _ in .success(0) }
+        self.init(data, limit: limit, owner: nil)
+    }
+
+    private convenience init(_ data: Data, limit: Int, owner: ByteReader?) {
+        self.init(size: data.count, limit: limit, owner: owner) { _, _ in .success(0) }
         windows[0] = Window(data)
+    }
+
+    /// Creates a reader over bytes that this reader gave. Its reads count against the same limit.
+    func reader(of data: Data) -> ByteReader {
+        ByteReader(data, limit: 0, owner: owner ?? self)
     }
 
     /// Returns a reader of the same source with a limit of its own.
@@ -161,12 +175,19 @@ public final class ByteReader {
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .damaged
         }
-        let cost = max(count, Self.minimumCost)
+        return pay(max(count, Self.minimumCost)) ? nil : .readLimitExceeded
+    }
+
+    /// Takes a cost from the budget. Returns `false`, and takes nothing, if too little is left.
+    private func pay(_ cost: Int) -> Bool {
+        if let owner {
+            return owner.pay(cost)
+        }
         guard cost <= budget else {
-            return .readLimitExceeded
+            return false
         }
         budget -= cost
-        return nil
+        return true
     }
 
     /// Returns the bytes from a window, or `nil` if no window has them all.

@@ -73,6 +73,23 @@ struct ByteReaderTests {
         #expect(whole.read(at: 0, count: 1) == .failure(.readLimitExceeded))
     }
 
+    @Test("A part in memory counts against the limit of its file, however deep it is")
+    func loaded() throws {
+        let cost = ByteReader.minimumCost
+        let whole = ByteSection(ByteReader(Data(0..<10), limit: 5 * cost))
+        let part = try whole.section(at: 2, count: 5).get().loaded { Data($0.reversed()) }.get()
+        #expect(part.readAll() == .success(Data([6, 5, 4, 3, 2])))
+        let inner = try part.section(at: 1, count: 2).get().loaded().get()
+        #expect(inner.readAll() == .success(Data([5, 4])))
+        #expect(inner.read(at: 2, count: 1) == .failure(.damaged))
+        #expect(whole.read(at: 0, count: 1) == .success(Data([0])))
+
+        #expect(whole.read(at: 0, count: 1) == .failure(.readLimitExceeded))
+        #expect(part.read(at: 0, count: 1) == .failure(.readLimitExceeded))
+        #expect(inner.read(at: 0, count: 1) == .failure(.readLimitExceeded))
+        #expect(part.limited(to: cost).read(at: 0, count: 1) == .success(Data([6])))
+    }
+
     @Test("What is not a file fails, a pipe without waiting for someone to write to it")
     func notFiles() throws {
         try withTemporaryDirectory { directory in

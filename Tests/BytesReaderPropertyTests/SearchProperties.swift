@@ -18,6 +18,15 @@ struct SearchProperties {
             }
     }
 
+    /// A reader that copies each read, as the reader of a file does. A search in it uses the same
+    /// memory for all its windows.
+    static func file(_ contents: [UInt8]) -> ByteReader {
+        ByteReader(size: contents.count) { buffer, offset in
+            buffer.copyBytes(from: contents[offset..<offset + buffer.count])
+            return .success(buffer.count)
+        }
+    }
+
     /// A search in windows of any size gives the first and the last offset at which the pattern
     /// occurs, or none if it does not occur.
     /// Differential: a comparison at each offset. Two values of a byte make most patterns occur
@@ -27,7 +36,7 @@ struct SearchProperties {
         try property(
             reaching: [
                 "none", "one", "several", "over an edge", "pattern longer than a window",
-                "empty pattern",
+                "empty pattern", "in memory", "in a file",
             ]
         ) { tc in
             let byte = Gen<UInt8>.element(of: [0, 1])
@@ -36,7 +45,10 @@ struct SearchProperties {
             let window = try tc.draw(.int(in: 1...12), named: "window")
             let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
 
-            let file = ByteReader(Data(repeating: 1, count: skipped) + Data(bytes), limit: .max)
+            let isInMemory = try tc.draw(.bool(), named: "in memory")
+
+            let contents = Array(repeating: 1, count: skipped) + bytes
+            let file = isInMemory ? ByteReader(Data(contents), limit: .max) : Self.file(contents)
             let section = try ByteSection(file).section(from: skipped).get()
             let offsets = Self.reference(bytes, pattern)
             #expect(section.firstOffset(of: pattern, window: window) == .success(offsets.first))
@@ -46,6 +58,7 @@ struct SearchProperties {
             #expect(section.lastOffset(of: pattern) == .success(offsets.last))
 
             try tc.event(offsets.isEmpty ? "none" : offsets.count == 1 ? "one" : "several")
+            try tc.event(isInMemory ? "in memory" : "in a file")
             if pattern.isEmpty { try tc.event("empty pattern") }
             if pattern.count > window { try tc.event("pattern longer than a window") }
             if let first = offsets.first, pattern.count > 1, pattern.count <= window,

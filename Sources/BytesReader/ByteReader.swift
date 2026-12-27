@@ -41,6 +41,8 @@ public final class ByteReader {
     private let windowSize: Int
     /// Fills a buffer from an offset and returns the number of bytes it read.
     private let fill: (UnsafeMutableRawBufferPointer, Int) -> Result<Int, ReadError>
+    /// The descriptor of the file to close after use, if the reader opened the file itself.
+    var openDescriptor: Int32?
 
     /// Creates a reader over any source of bytes.
     ///
@@ -87,16 +89,9 @@ public final class ByteReader {
     /// - Returns: The bytes, or a failure if the range is not inside the file, the cost is over
     ///   the limit, or the file cannot be read.
     public func read(at offset: Int, count: Int) -> Result<Data, ReadError> {
-        // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
-            return .failure(.damaged)
+        if let error = charge(at: offset, count: count) {
+            return .failure(error)
         }
-        let cost = max(count, Self.minimumCost)
-        guard cost <= budget else {
-            return .failure(.readLimitExceeded)
-        }
-        budget -= cost
-
         let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
         lastEnd = offset + count
         if let data = kept(at: offset, count: count) {
@@ -106,17 +101,69 @@ public final class ByteReader {
         // After many large steps the next step is probably as large, and does not use a window
         let isAhead = count < windowSize && farFills <= 2 * windows.count
         var data = Data(count: isAhead ? max(count, min(windowSize, size - offset)) : count)
-        return data.withUnsafeMutableBytes { fill($0, offset) }.flatMap { filled in
-            guard filled >= count else {
-                return .failure(.unreadable("it got shorter while it was read"))
-            }
+        return data.withUnsafeMutableBytes { fill($0, at: offset, atLeast: count) }.map { filled in
             guard isAhead else {
-                return .success(data)
+                return data
             }
             windows[oldest] = Window(data.prefix(filled), at: offset)
             latest = oldest
             oldest = (oldest + 1) % windows.count
-            return .success(data.prefix(count))
+            return data.prefix(count)
+        }
+    }
+
+    /// Reads exactly `count` bytes, and gives them to a body that does not keep them.
+    ///
+    /// This is for many long reads after one another, because they all use the same memory.
+    ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte.
+    ///   - count: The number of bytes.
+    ///   - buffer: The memory for the bytes. Start with an empty value, and use it for all reads.
+    ///   - body: Makes a value from the bytes.
+    func withBytes<Value>(
+        at offset: Int, count: Int, buffer: inout Data, _ body: (UnsafeRawBufferPointer) -> Value
+    ) -> Result<Value, ReadError> {
+        if let error = charge(at: offset, count: count) {
+            return .failure(error)
+        }
+        lastEnd = offset + count
+        if let data = kept(at: offset, count: count) {
+            return .success(data.withUnsafeBytes(body))
+        }
+        if buffer.count < count {
+            buffer = Data(count: count)
+        }
+        return buffer.withUnsafeMutableBytes { bytes in
+            let bytes = UnsafeMutableRawBufferPointer(rebasing: bytes[..<count])
+            return fill(bytes, at: offset, atLeast: count)
+                .map { _ in body(UnsafeRawBufferPointer(bytes)) }
+        }
+    }
+
+    /// Takes the cost of a read from the budget.
+    ///
+    /// - Returns: The reason why the read is not permitted, or `nil`.
+    private func charge(at offset: Int, count: Int) -> ReadError? {
+        // The sum of the offset and the count can overflow, so compare without it
+        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+            return .damaged
+        }
+        let cost = max(count, Self.minimumCost)
+        guard cost <= budget else {
+            return .readLimitExceeded
+        }
+        budget -= cost
+        return nil
+    }
+
+    /// Fills a buffer, and fails if the source has fewer than `count` bytes for it.
+    private func fill(
+        _ buffer: UnsafeMutableRawBufferPointer, at offset: Int, atLeast count: Int
+    ) -> Result<Int, ReadError> {
+        fill(buffer, offset).flatMap { filled in
+            filled >= count
+                ? .success(filled) : .failure(.unreadable("it got shorter while it was read"))
         }
     }
 

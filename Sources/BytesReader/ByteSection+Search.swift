@@ -32,10 +32,11 @@ extension ByteSection {
         // Two windows share the bytes in which a match can start in one and end in the other
         let shared = max(0, pattern.count - 1)
         let window = max(window, shared + 1)
+        var buffer = Data()
         var start = 0
         while size - start >= pattern.count {
             let end = start + min(window, size - start)
-            switch find(pattern, in: start..<end, { $0.firstOffset(of: $1) }) {
+            switch find(pattern, in: start..<end, &buffer, { $0.firstOffset(of: $1) }) {
                 case .success(nil) where end < size: start = end - shared
                 case let result: return result
             }
@@ -46,10 +47,11 @@ extension ByteSection {
     func lastOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ReadError> {
         let shared = max(0, pattern.count - 1)
         let window = max(window, shared + 1)
+        var buffer = Data()
         var end = size
         while end >= pattern.count {
             let start = max(0, end - window)
-            switch find(pattern, in: start..<end, { $0.lastOffset(of: $1) }) {
+            switch find(pattern, in: start..<end, &buffer, { $0.lastOffset(of: $1) }) {
                 case .success(nil) where start > 0: end = start + shared
                 case let result: return result
             }
@@ -59,12 +61,11 @@ extension ByteSection {
 
     /// Searches in one window, and returns the offset of a match in the section.
     private func find(
-        _ pattern: [UInt8], in window: Range<Int>,
+        _ pattern: [UInt8], in window: Range<Int>, _ buffer: inout Data,
         _ search: (UnsafeRawBufferPointer, UnsafeRawBufferPointer) -> Int?
     ) -> Result<Int?, ReadError> {
-        read(at: window.lowerBound, count: window.count).map { bytes in
-            bytes.withUnsafeBytes { bytes in pattern.withUnsafeBytes { search(bytes, $0) } }
-                .map { window.lowerBound + $0 }
+        withBytes(at: window.lowerBound, count: window.count, buffer: &buffer) { bytes in
+            pattern.withUnsafeBytes { search(bytes, $0) }.map { window.lowerBound + $0 }
         }
     }
 }

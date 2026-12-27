@@ -4,6 +4,13 @@ import Testing
 
 @testable import BytesReader
 
+/// The name of the limit on open files. Its type is not the same on all systems.
+#if os(Linux)
+private let openFiles = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
+#else
+private let openFiles = RLIMIT_NOFILE
+#endif
+
 @Suite("Byte reader")
 struct ByteReaderTests {
     @Test("A file reads as the bytes it holds", arguments: [0, 1, 4_095, 4_096, 4_097, 100_000])
@@ -84,6 +91,33 @@ struct ByteReaderTests {
             #expect(read(pipe) == .failure(.unreadable("it is not a file")))
         }
     }
+
+    #if os(macOS) || os(Linux)
+    @Test("A bracket closes its file after a success and after each failure")
+    func closing() async {
+        // The limit on open files is for a whole process, so the body runs in one of its own
+        await #expect(processExitsWith: .success) {
+            var limit = rlimit()
+            try #require(getrlimit(openFiles, &limit) == 0)
+            limit.rlim_cur = 64
+            try #require(setrlimit(openFiles, &limit) == 0)
+
+            try withTemporaryDirectory { directory in
+                let file = directory.appending(path: "file")
+                try Data(count: 10).write(to: file)
+                let read = { (url: URL, count: Int) in
+                    let withFile = ByteReader.file(at: url.path(percentEncoded: false))
+                    return withFile { $0.read(at: 0, count: count) }
+                }
+                for _ in 0..<100 {
+                    #expect(read(file, 10) == .success(Data(count: 10)))
+                    #expect(read(file, 11) == .failure(.damaged))
+                    #expect(read(directory, 1) == .failure(.unreadable("it is not a file")))
+                }
+            }
+        }
+    }
+    #endif
 
     @Test("A file that gets shorter while it is read fails, and gives no made-up bytes")
     func shrinking() throws {

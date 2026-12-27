@@ -34,6 +34,17 @@ public struct ByteSection {
         return reader.read(at: start + offset, count: count)
     }
 
+    /// Reads exactly `count` bytes into memory that the caller uses again. See
+    /// ``ByteReader/withBytes(at:count:buffer:_:)``.
+    func withBytes<Value>(
+        at offset: Int, count: Int, buffer: inout Data, _ body: (UnsafeRawBufferPointer) -> Value
+    ) -> Result<Value, ReadError> {
+        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+            return .failure(.damaged)
+        }
+        return reader.withBytes(at: start + offset, count: count, buffer: &buffer, body)
+    }
+
     /// Reads up to `count` bytes, starting at `offset`. Returns fewer if the section ends first.
     public func read(at offset: Int, upTo count: Int) -> Result<Data, ReadError> {
         read(at: offset, count: min(count, max(0, size - offset)))

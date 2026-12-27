@@ -21,16 +21,25 @@ extension ByteReader {
         at path: String, limit: Int = defaultLimit
     ) -> Bracket<ByteReader, ReadError> {
         Bracket(
-            acquire: { openFile(at: path) },
+            acquire: {
+                openFile(at: path).flatMap { descriptor in
+                    file(descriptor: descriptor, limit: limit)
+                        .map { reader in
+                            reader.openDescriptor = descriptor
+                            return reader
+                        }
+                        .mapError { error in
+                            _ = close(descriptor)
+                            return error
+                        }
+                }
+            },
             // Nothing was written, so a failure to close the file loses no data
-            dispose: { descriptor in
-                _ = close(descriptor)
+            dispose: { reader in
+                _ = reader.openDescriptor.map(close)
                 return .success(())
             }
         )
-        .flatMap { descriptor in
-            .fromAcquire { file(descriptor: descriptor, limit: limit) }
-        }
     }
 
     /// Makes a reader for a file that the caller opened.

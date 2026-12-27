@@ -50,7 +50,7 @@ struct BytesView {
             return bytes
         }
         // For a few bytes, this is twice as fast as an array that a closure fills
-        return withSpan { bytes in bytes.withUnsafeBytes { unsafe Array($0) } }
+        return withSpan { bytes in [UInt8](copying: bytes) }
     }
 }
 

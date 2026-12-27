@@ -14,6 +14,8 @@ struct ChunksProperties {
         var content: [UInt8]
         /// For a box or an element, its length in the longer form
         var isLong: Bool
+        /// For a segment of a JPEG file, the number of filling bytes before its marker
+        var filling = 0
     }
 
     static let layouts: [ChunkLayout] = [
@@ -31,8 +33,13 @@ struct ChunksProperties {
     }
 
     static func part(_ layout: ChunkLayout) -> Gen<Part> {
-        Hegel.zip(.element(of: names(layout)), .bytes(count: 0...9), .bool())
-            .map { Part(name: $0, content: $1, isLong: $2) }
+        // One read of a header has 16 bytes, so the marker can be in the first read or a later one
+        let filling: Gen<Int> =
+            layout == .jpeg
+            ? .oneOf(.element(of: [0]), .int(in: 1...50), .element(of: [12, 13, 14, 15, 16, 30]))
+            : .element(of: [0])
+        return Hegel.zip(.element(of: names(layout)), .bytes(count: 0...9), .bool(), filling)
+            .map { Part(name: $0, content: $1, isLong: $2, filling: $3) }
     }
 
     static func number(_ value: Int, _ width: Int, _ order: ByteOrder) -> [UInt8] {
@@ -65,7 +72,9 @@ struct ChunksProperties {
             // A marker without a length and three filling bytes, then the image until the end
             case .jpeg where isOpen:
                 [0xFF, 0xD0, 0xFF, 0xFF, 0xFF, 0xFF, 0xDA, 0, 3] + part.content
-            case .jpeg: name.suffix(2) + number(count + 2, 2, .bigEndian) + part.content
+            case .jpeg:
+                Array(repeating: 0xFF, count: part.filling) + name.suffix(2)
+                    + number(count + 2, 2, .bigEndian) + part.content
             case .flac:
                 [name[3] | (isLast ? 0x80 : 0)] + number(count, 3, .bigEndian) + part.content
                     // The sound looks like one more block
@@ -88,7 +97,7 @@ struct ChunksProperties {
             reaching: [
                 "long box", "odd length", "filling", "found", "not found", "cut",
                 "open end of iso", "open end of caf", "open end of jpeg", "open end of flac",
-                "open end of ebml",
+                "open end of ebml", "long filling before a marker",
             ]
         ) { tc in
             let layout = try tc.draw(
@@ -124,6 +133,11 @@ struct ChunksProperties {
             let contents =
                 parts.dropLast().map(\.content) + (parts.isEmpty ? [] : [last.dropLast(cut)])
             #expect(try chunks.map { try $0.content.readAll().get() } == contents)
+            let isUnknown = isOpen && [.iso, .caf, .jpeg, .ebml].contains(layout)
+            #expect(
+                chunks.map(\.statedSize)
+                    == parts.dropLast().map(\.content.count)
+                    + (parts.isEmpty ? [] : [isUnknown ? nil : last.count]))
 
             let wanted = try tc.draw(
                 .element(of: Self.names(layout).prefix(2) + ["none"]), named: "wanted")
@@ -139,8 +153,71 @@ struct ChunksProperties {
                 try tc.event("long box")
             }
             if isOpen, !parts.isEmpty { try tc.event("open end of \(layout)") }
+            if parts.contains(where: { $0.filling > 13 }) {
+                try tc.event("long filling before a marker")
+            }
             if layout == .riff, parts.dropLast().contains(where: { $0.content.count % 2 == 1 }) {
                 try tc.event("odd length")
+            }
+        }
+    }
+
+    /// The start of a file has the first chunks of the whole file, wherever it ends. Only the last
+    /// one can be incomplete. It then has the start of its content, and its stated size tells how
+    /// many bytes are missing.
+    /// Metamorphic: the list of the whole file.
+    @Test(.hegel(testCases: 4_000))
+    func startOfFileHasTheFirstChunks() throws {
+        try property(
+            reaching: [
+                "ends in a content", "ends in a header", "ends between chunks", "is complete",
+                "is damage without the option",
+            ]
+        ) { tc in
+            let layout = try tc.draw(.element(of: Self.layouts), named: "layout")
+            let parts = try tc.draw(.array(of: Self.part(layout), count: 1...5), named: "parts")
+            let written = parts.enumerated().map { index, part in
+                Self.write(part, layout, isLast: index == parts.count - 1, isOpen: false)
+            }
+            let bytes = Array(written.joined())
+            let end = try tc.draw(.int(in: 0...bytes.count), named: "end")
+
+            let whole = try ByteSection(ByteReader(bytes)).chunks(layout: layout).get()
+            let start = ByteSection(ByteReader(Array(bytes.prefix(end))))
+            let chunks = try start.chunks(layout: layout, canEndEarly: true).get()
+
+            #expect(chunks.map(\.name) == whole.prefix(chunks.count).map(\.name))
+            #expect(chunks.map(\.statedSize) == whole.prefix(chunks.count).map(\.statedSize))
+            let contents = try chunks.map { try $0.content.readAll().get() }
+            #expect(contents.dropLast() == parts.map(\.content).prefix(max(0, chunks.count - 1)))
+            let last = parts[max(0, chunks.count - 1)].content
+            #expect(last.starts(with: contents.last ?? []))
+
+            // Where each chunk starts and ends in the file
+            let ends = written.reduce(into: [0]) { ends, part in
+                ends.append(ends.last! + part.count)
+            }
+            #expect(chunks.count >= ends.dropFirst().count { $0 <= end })
+            #expect(chunks.count <= ends.dropLast().count { $0 < end })
+
+            // The search for one chunk gives the same content as the list
+            let name = try tc.draw(.element(of: Self.names(layout)), named: "wanted")
+            let found = try start.chunk(named: name, layout: layout, canEndEarly: true).get()
+            let index = chunks.firstIndex { $0.name == name }
+            #expect(try found.map { try $0.readAll().get() } == index.map { contents[$0] })
+
+            let isCut = chunks.last.map { $0.statedSize != $0.content.size } ?? false
+            if isCut {
+                try tc.event("ends in a content")
+                let isDamage = layout != .riff && layout != .iff
+                #expect(
+                    start.chunks(layout: layout).map(\.count)
+                        == (isDamage ? .failure(.damaged) : .success(chunks.count)))
+                if isDamage { try tc.event("is damage without the option") }
+            } else if end == bytes.count {
+                try tc.event("is complete")
+            } else {
+                try tc.event(ends.contains(end) ? "ends between chunks" : "ends in a header")
             }
         }
     }
@@ -171,7 +248,10 @@ struct ChunksProperties {
                     case .riff, .iff, .midi, .icns: name + length(4) + content
                     // The content can start with a long length
                     case .caf: name + (edges[0] < 0x80 ? length(8) : []) + content
-                    case .jpeg: [0xFF, edges[0]] + length(2) + content
+                    // Up to 38 filling bytes, which can continue to the end of the file
+                    case .jpeg:
+                        Array(repeating: 0xFF, count: 1 + Int(edges[1]) % 39) + [edges[0]]
+                            + length(2) + content
                     case .flac: [edges[0]] + length(3) + content
                     case .ebml: edges + content
                 }
@@ -184,12 +264,38 @@ struct ChunksProperties {
     }
 
     struct Listing {
-        var chunks: [(name: UInt32, content: [UInt8])] = []
+        var chunks: [(name: UInt32, content: [UInt8], statedSize: Int?)] = []
         /// The chunk after the last one has a length that is not valid
         var isDamaged = false
         var hasLongLength = false
         /// A `data` chunk without a length takes the rest of the file
         var hasOpenSound = false
+        /// The file ends in the middle of the last chunk or of the header after it
+        var isCut = false
+    }
+
+    struct Entry {
+        var name: UInt64
+        var header: Int
+        /// The number of bytes in the content, or nil if no file can have such a header
+        var length: UInt64?
+        /// The length that the file states, or nil if the content continues to the end
+        var stated: UInt64?
+        var trailer = 0
+
+        /// A chunk that has the length that the file states
+        init(_ name: UInt64, _ header: Int, _ length: UInt64?, trailer: Int = 0) {
+            (self.name, self.header, self.length) = (name, header, length)
+            (self.stated, self.trailer) = (length, trailer)
+        }
+
+        /// A chunk that has a different length, because the stated one is unknown or too large
+        init(_ name: UInt64, _ header: Int, actual: UInt64, stated: UInt64?, trailer: Int = 0) {
+            self.init(name, header, actual, trailer: trailer)
+            self.stated = stated
+        }
+
+        static let invalid = Entry(0, 0, nil)
     }
 
     /// The number of bytes in the shortest header of a layout
@@ -197,11 +303,9 @@ struct ChunksProperties {
         [.caf: 12, .flac: 4, .jpeg: 2, .ebml: 2][layout] ?? 8
     }
 
-    /// The chunk at the start of the bytes, or nil if its header is not valid. The length can be
-    /// larger than what is left.
-    static func entry(_ bytes: [UInt8], _ layout: ChunkLayout) -> (
-        name: UInt64, header: Int, length: UInt64, trailer: Int
-    )? {
+    /// The chunk at the start of the bytes, or nil if the bytes end before its header does. The
+    /// length can be larger than what is left.
+    static func entry(_ bytes: [UInt8], _ layout: ChunkLayout) -> Entry? {
         /// The bytes at a place added up by their place values
         func number(_ start: Int, _ width: Int) -> UInt64? {
             start + width <= bytes.count
@@ -217,72 +321,96 @@ struct ChunksProperties {
             case .iso:
                 guard let name = number(4, 4) else { return nil }
                 switch first {
-                    case 0: return (name, 8, rest(8), 0)
-                    case 1:
-                        guard let length = number(8, 8), length >= 16 else { return nil }
-                        return (name, 16, length - 16, 0)
-                    default: return first < 8 ? nil : (name, 8, first - 8, 0)
+                    case 0: return Entry(name, 8, actual: rest(8), stated: nil)
+                    case 1: return number(8, 8).map { Entry(name, 16, $0 < 16 ? nil : $0 - 16) }
+                    default: return Entry(name, 8, first < 8 ? nil : first - 8)
                 }
-            case .png: return number(4, 4).map { ($0, 8, first, 4) }
+            case .png: return number(4, 4).map { Entry($0, 8, first, trailer: 4) }
             case .riff:
                 let length = bytes[4..<8].reversed().reduce(UInt64(0)) { $0 * 256 + UInt64($1) }
                 let next = bytes.dropFirst(8).prefix(4)
                 let isOpen =
                     length == 0 && bytes.starts(with: "data".utf8) && next.count == 4
                     && next.contains { $0 < 0x20 || $0 > 0x7E }
-                let content = isOpen ? rest(8) : min(length, rest(8))
-                return (first, 8, content, isOpen ? 0 : Int(content % 2))
+                if isOpen || length == 0xFFFF_FFFF {
+                    return Entry(first, 8, actual: rest(8), stated: nil)
+                }
+                return Entry(
+                    first, 8, actual: min(length, rest(8)), stated: length,
+                    trailer: Int(length % 2))
             case .iff:
-                return number(4, 4).map { min($0, rest(8)) }.map { (first, 8, $0, Int($0 % 2)) }
-            case .midi: return number(4, 4).map { (first, 8, $0, 0) }
-            case .icns: return number(4, 4).flatMap { $0 < 8 ? nil : (first, 8, $0 - 8, 0) }
-            case .caf: return number(4, 8).map { (first, 12, $0 == .max ? rest(12) : $0, 0) }
+                return number(4, 4).map {
+                    Entry(first, 8, actual: min($0, rest(8)), stated: $0, trailer: Int($0 % 2))
+                }
+            case .midi: return number(4, 4).map { Entry(first, 8, $0) }
+            case .icns: return number(4, 4).map { Entry(first, 8, $0 < 8 ? nil : $0 - 8) }
+            case .caf:
+                return number(4, 8).map { length in
+                    length == .max
+                        ? Entry(first, 12, actual: rest(12), stated: nil)
+                        // The other negative numbers
+                        : Entry(first, 12, length > UInt64(Int64.max) ? nil : length)
+                }
             case .flac:
                 return number(1, 3).map {
-                    (UInt64(bytes[0] % 128), 4, $0, bytes[0] < 128 ? 0 : bytes.count)
+                    Entry(UInt64(bytes[0] % 128), 4, $0, trailer: bytes[0] < 128 ? 0 : bytes.count)
                 }
             case .jpeg:
-                let filling = bytes.prefix(16).prefix { $0 == 0xFF }.count
-                guard filling > 0, filling < min(16, bytes.count) else { return nil }
+                let filling = bytes.prefix { $0 == 0xFF }.count
+                guard filling > 0 else { return .invalid }
+                guard filling < bytes.count else { return nil }
                 let name = 0xFF00 + UInt64(bytes[filling])
-                if name == 0xFF01 || 0xFFD0...0xFFD9 ~= name { return (name, filling + 1, 0, 0) }
-                guard filling + 3 <= 16, let length = number(filling + 1, 2) else { return nil }
-                if name == 0xFFDA { return (name, filling + 3, rest(filling + 3), 0) }
-                return length < 2 ? nil : (name, filling + 3, length - 2, 0)
+                if name == 0xFF01 || 0xFFD0...0xFFD9 ~= name { return Entry(name, filling + 1, 0) }
+                return number(filling + 1, 2).map { length in
+                    name == 0xFFDA
+                        ? Entry(name, filling + 3, actual: rest(filling + 3), stated: nil)
+                        : Entry(name, filling + 3, length < 2 ? nil : length - 2)
+                }
             case .ebml:
-                guard let idWidth = width(0), idWidth <= 4, idWidth < bytes.count,
-                    let name = number(0, idWidth), let width = width(idWidth),
-                    let marked = number(idWidth, width)
-                else { return nil }
-                let limit = UInt64(1) << (7 * width)
-                let header = idWidth + width
-                let length = marked - limit
-                return (name, header, length == limit - 1 ? rest(header) : length, 0)
+                guard let idWidth = width(0), idWidth <= 4 else { return .invalid }
+                guard idWidth < bytes.count, let name = number(0, idWidth) else { return nil }
+                guard let width = width(idWidth) else { return .invalid }
+                return number(idWidth, width).map { marked in
+                    let limit = UInt64(1) << (7 * width)
+                    let header = idWidth + width
+                    return marked - limit == limit - 1
+                        ? Entry(name, header, actual: rest(header), stated: nil)
+                        : Entry(name, header, marked - limit)
+                }
         }
     }
 
     /// The chunks that the documentation of each layout describes, read a byte at a time.
-    static func reference(_ bytes: [UInt8], _ layout: ChunkLayout, from start: Int) -> Listing {
+    static func reference(
+        _ bytes: [UInt8], _ layout: ChunkLayout, from start: Int, canEndEarly: Bool
+    ) -> Listing {
         guard start >= 0 else {
             return Listing(isDamaged: true)
         }
         var listing = Listing()
         var rest = Array(bytes.dropFirst(start))
         while rest.count >= shortest(layout) {
-            guard let (name, header, length, trailer) = entry(rest, layout),
-                length <= UInt64(rest.count - header)
-            else {
+            let entry = entry(rest, layout)
+            let isMissing = entry.map { ($0.length ?? 0) > UInt64(rest.count - $0.header) } ?? true
+            listing.isCut = canEndEarly && isMissing
+            if entry == nil, canEndEarly {
+                return listing
+            }
+            guard let entry, let length = entry.length, canEndEarly || !isMissing else {
                 listing.isDamaged = true
                 return listing
             }
-            listing.hasLongLength = listing.hasLongLength || layout == .iso && header == 16
+            listing.hasLongLength =
+                listing.hasLongLength || layout == .iso && entry.header == 16
             listing.hasOpenSound =
                 listing.hasOpenSound
                 || layout == .riff && length > 0
                     && rest.starts(with: Array("data\0\0\0\0".utf8))
-            rest.removeFirst(header)
-            listing.chunks.append((UInt32(name), Array(rest.prefix(Int(length)))))
-            rest = Array(rest.dropFirst(Int(length) + trailer))
+            rest.removeFirst(entry.header)
+            let content = Array(rest.prefix(Int(clamping: length)))
+            listing.chunks.append(
+                (UInt32(entry.name), content, entry.stated.map { Int(clamping: $0) }))
+            rest = Array(rest.dropFirst(content.count + entry.trailer))
         }
         return listing
     }
@@ -296,7 +424,12 @@ struct ChunksProperties {
             reaching: [
                 "found before the damage", "before the start", "after the end", "64-bit length",
                 "sound without a length",
-            ] + Self.layouts.flatMap { ["\($0) damaged", "\($0) not damaged"] }
+            ]
+                + Self.layouts.flatMap {
+                    ["\($0) damaged", "\($0) not damaged"]
+                        // These two permit a long last chunk also without the option
+                        + ($0 == .riff || $0 == .iff ? [] : ["\($0) cut"])
+                }
         ) { tc in
             let layout = try tc.draw(
                 .element(of: Self.layouts), named: "layout")
@@ -312,12 +445,25 @@ struct ChunksProperties {
                 named: "start")
             let name = try tc.draw(
                 .element(of: ["data"] + Self.names(layout).prefix(2)), named: "wanted")
+            let canEndEarly = try tc.draw(.bool(), named: "can end early")
 
             let file = ByteSection(ByteReader(bytes))
-            let expected = Self.reference(bytes, layout, from: start)
+            let expected = Self.reference(bytes, layout, from: start, canEndEarly: canEndEarly)
             let match = expected.chunks.firstIndex { $0.name == name.code }
+            if !canEndEarly {
+                // The functions without the option give the same results
+                #expect(
+                    file.chunks(layout: layout, from: start).map { $0.map(\.name) }
+                        == file.chunks(layout: layout, from: start, canEndEarly: false)
+                        .map { $0.map(\.name) })
+                #expect(
+                    file.chunk(named: name, layout: layout, from: start).map(\.?.size)
+                        == file.chunk(
+                            named: name, layout: layout, from: start, canEndEarly: false
+                        ).map(\.?.size))
+            }
 
-            let all = file.chunks(layout: layout, from: start)
+            let all = file.chunks(layout: layout, from: start, canEndEarly: canEndEarly)
             switch all {
                 case .success(let chunks):
                     #expect(!expected.isDamaged)
@@ -325,13 +471,16 @@ struct ChunksProperties {
                     #expect(
                         try chunks.map { try $0.content.readAll().get() }
                             == expected.chunks.map(\.content))
+                    #expect(chunks.map(\.statedSize) == expected.chunks.map(\.statedSize))
                 case .failure(let error):
                     #expect(expected.isDamaged)
                     #expect(error == .damaged)
             }
 
-            let until = file.chunks(layout: layout, from: start, until: { $0.name == name })
-            let found = file.chunk(named: name, layout: layout, from: start)
+            let until = file.chunks(
+                layout: layout, from: start, canEndEarly: canEndEarly, until: { $0.name == name })
+            let found = file.chunk(
+                named: name, layout: layout, from: start, canEndEarly: canEndEarly)
             if let match {
                 // Damage after the chunk does not matter, because nothing reads it
                 #expect(try until.get().count == match + 1)
@@ -345,6 +494,7 @@ struct ChunksProperties {
             }
 
             try tc.event("\(layout) \(expected.isDamaged ? "damaged" : "not damaged")")
+            if expected.isCut { try tc.event("\(layout) cut") }
             if start < 0 { try tc.event("before the start") }
             if start > size { try tc.event("after the end") }
             if expected.hasLongLength { try tc.event("64-bit length") }

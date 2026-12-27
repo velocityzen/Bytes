@@ -35,7 +35,7 @@ extension [Chunk] {
     public func text(of name: ChunkName) -> Result<String?, ByteReaderError> {
         firstValue { chunk in
             chunk.name == name
-                ? chunk.content.decode(at: 0, upTo: chunk.content.size) {
+                ? chunk.content.decode {
                     $0.text(encoding: .utf8) ?? $0.text(encoding: .isoLatin1)
                 }
                 : .success(nil)

@@ -26,6 +26,8 @@
 
 - ``chunks(layout:from:until:)``
 - ``chunk(named:layout:from:)``
+- ``chunks(layout:from:canEndEarly:until:)``
+- ``chunk(named:layout:from:canEndEarly:)``
 - ``form()``
 
 ### Searching for bytes

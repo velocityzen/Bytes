@@ -17,15 +17,19 @@ struct ByteSectionProperties {
         var section: ByteSection
         var bytes: [UInt8]
         var budget: Int
-        var isLoaded = false
+        /// The bytes are in memory, so a load has nothing to do
+        var isInMemory: Bool
     }
 
     struct Model {
         var places: [Place]
         var budgets: [Int]
 
-        init(_ reader: ByteReader, bytes: [UInt8], limit: Int) {
-            places = [Place(section: ByteSection(reader), bytes: bytes, budget: 0)]
+        init(_ reader: ByteReader, bytes: [UInt8], limit: Int, isInMemory: Bool) {
+            places = [
+                Place(
+                    section: ByteSection(reader), bytes: bytes, budget: 0, isInMemory: isInMemory)
+            ]
             budgets = [limit]
         }
 
@@ -48,7 +52,7 @@ struct ByteSectionProperties {
             }
             budgets[place.budget] -= cost
             try tc.event("read")
-            if place.isLoaded { try tc.event("read in memory") }
+            if place.isInMemory { try tc.event("read in memory") }
             if place.budget > 0 { try tc.event("read with a limit of its own") }
             return .success(Array(place.bytes[read.offset..<read.offset + read.count]))
         }
@@ -98,6 +102,21 @@ struct ByteSectionProperties {
             let expected = try model.expect(Model.cut(read, in: place), in: place, tc)
             #expect(result == expected)
         }
+        .rule("decode the rest") { model, tc in
+            let place = try model.place(tc)
+            let offset = try read(place, tc).offset
+            let result = place.section.decode(at: offset) { [UInt8](copying: $0) }
+            let rest = Model.cut(Read(offset: offset, count: .max), in: place)
+            let expected = try model.expect(rest, in: place, tc)
+            #expect(result == expected)
+        }
+        .rule("decode all") { model, tc in
+            let place = try model.place(tc)
+            let result = place.section.decode { [UInt8](copying: $0) }
+            let expected = try model.expect(
+                Read(offset: 0, count: place.bytes.count), in: place, tc)
+            #expect(result == expected)
+        }
         .rule("integer") { model, tc in
             let place = try model.place(tc)
             let offset = try read(place, tc).offset
@@ -142,12 +161,18 @@ struct ByteSectionProperties {
         .rule("load") { model, tc in
             let place = try model.place(tc)
             let result = place.section.loaded()
-            let expected = try model.expect(
-                Read(offset: 0, count: place.bytes.count), in: place, tc)
-            #expect(result.map(\.size) == expected.map(\.count))
+            if place.isInMemory {
+                // This has no cost, so it also works if nothing is left of the limit
+                #expect(result.map(\.size) == .success(place.bytes.count))
+                try tc.event("load of bytes in memory")
+            } else {
+                let expected = try model.expect(
+                    Read(offset: 0, count: place.bytes.count), in: place, tc)
+                #expect(result.map(\.size) == expected.map(\.count))
+            }
             if case .success(let section) = result {
                 model.add(section, place.bytes, like: place)
-                model.places[model.places.count - 1].isLoaded = true
+                model.places[model.places.count - 1].isInMemory = true
             }
         }
         .rule("limit") { model, tc in
@@ -173,7 +198,7 @@ struct ByteSectionProperties {
         try property(
             reaching: [
                 "read", "outside", "far before the start", "over the limit", "read in memory",
-                "read with a limit of its own",
+                "read with a limit of its own", "load of bytes in memory",
             ]
         ) { tc in
             let bytes = try tc.draw(ByteReaderProperties.contents, named: "bytes")
@@ -191,7 +216,9 @@ struct ByteSectionProperties {
                 }
                 ?? (isData
                     ? ByteReader(Data(bytes), limit: limit) : ByteReader(bytes, limit: limit))
-            try Self.machine.run(tc, from: Model(reader, bytes: bytes, limit: limit))
+            try Self.machine.run(
+                tc,
+                from: Model(reader, bytes: bytes, limit: limit, isInMemory: window == nil))
         }
     }
 }
@@ -202,7 +229,8 @@ extension ByteSectionProperties.Model {
         _ section: ByteSection, _ bytes: [UInt8], like place: ByteSectionProperties.Place
     ) {
         places.append(
-            .init(section: section, bytes: bytes, budget: place.budget, isLoaded: place.isLoaded))
+            .init(
+                section: section, bytes: bytes, budget: place.budget, isInMemory: place.isInMemory))
     }
 }
 

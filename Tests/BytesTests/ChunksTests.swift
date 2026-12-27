@@ -64,6 +64,40 @@ struct ChunksTests {
         #expect(chunks.allSatisfy { $0.content.size == 0 })
     }
 
+    @Test("A JPEG file can have a long row of filling bytes, but not more than the limit permits")
+    func longFilling() throws {
+        let marker: [UInt8] = [0xE1, 0, 3, 7]
+        let file = ByteSection(ByteReader([UInt8](repeating: 0xFF, count: 100_000) + marker))
+        let found = try file.chunk(named: ChunkName(code: 0xFFE1), layout: .jpeg).get()
+        #expect(try found?.readAll().get() == [7])
+
+        let endless = ByteReader(size: .max, limit: ByteReader.defaultLimit) { bytes, _ in
+            bytes.append(repeating: 0xFF, count: bytes.freeCapacity)
+            return .success(())
+        }
+        #expect(
+            ByteSection(endless).chunks(layout: .jpeg).map(\.count) == .failure(.readLimitExceeded))
+    }
+
+    @Test("The stated size of a WAV file shows that a part of its sound is missing")
+    func missingSound() throws {
+        let file = ByteSection(ByteReader(Array("data".utf8) + [8, 0, 0, 0, 1, 2, 3]))
+        let sound = try #require(try file.chunks(layout: .riff).get().first)
+        #expect(sound.content.size == 3)
+        #expect(sound.statedSize == 8)
+    }
+
+    @Test("A length that no file can have is damage, also if the file can end early")
+    func invalidLength() {
+        // A box that is shorter than its own header, and a segment without a marker
+        let box = ByteSection(ByteReader([0, 0, 0, 7] + Array("moov".utf8)))
+        let segment = ByteSection(ByteReader([0xE1, 0, 2]))
+        for (file, layout) in [(box, ChunkLayout.iso), (segment, .jpeg)] {
+            let chunks = file.chunks(layout: layout, canEndEarly: true)
+            #expect(chunks.map(\.count) == .failure(.damaged))
+        }
+    }
+
     @Test(
         "A Matroska number that is too wide is damage",
         arguments: [[0x08, 0, 0, 0, 1, 0x80], [0xEC, 0, 0, 0, 0, 0, 0, 0, 0, 0]] as [[UInt8]])

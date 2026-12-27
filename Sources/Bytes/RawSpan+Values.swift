@@ -63,7 +63,7 @@ extension RawSpan {
     /// `"NIKON D70"`.
     ///
     /// ```swift
-    /// let comment = chunk.decode(at: 0, upTo: chunk.size) { $0.text(encoding: .utf8) }
+    /// let comment = chunk.decode { $0.text(encoding: .utf8) }
     /// ```
     ///
     /// - Parameter encoding: The encoding of the bytes. Use `.utf16` for text that can start with a

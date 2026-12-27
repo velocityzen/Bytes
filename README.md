@@ -109,6 +109,22 @@ In JPEG, FLAC and Matroska files, the name is a number. For example, the Exif da
 
 A search reads a small part of the file at a time, so a large file takes no more memory than a small one.
 
+### Read a file that ends early
+
+A file can end in the middle of a chunk, for example because a download was interrupted. The two functions above then fail with the error `damaged`. To read what is there, use the functions with `canEndEarly`:
+
+```swift
+// All boxes of an MP4 file that is not complete
+let boxes = file.chunks(layout: .iso, canEndEarly: true)
+
+// The index of the file, or the part of it that is there
+let index = file.chunk(named: "moov", layout: .iso, canEndEarly: true)
+```
+
+The last chunk then has the bytes up to the end of the file. To find such a chunk, compare `statedSize`, which is the size that the file states, with `content.size`. The `statedSize` is `nil` if the file does not contain the real length, as in a live recording.
+
+The layouts `.riff` and `.iff` always permit a last chunk that is longer than the file, because an interrupted recording often has one.
+
 ### Read a format with another layout
 
 You cannot add a case to `ChunkLayout`, but `unfold` reads any list in which each part tells where the next one starts. Your closure gets the offset of a part. It returns the part and the offset of the next one, or `nil` at the end of the list. This example lists the tags of a Flash video (FLV) file:
@@ -139,16 +155,25 @@ If the file is cut off in the middle of a tag, the result is the error `damaged`
 
 ## Decode values
 
-The closure of `decode(at:upTo:_:)` gets a `RawSpan`, which is a view of the bytes without a copy. These functions decode its bytes. They return `nil` if the bytes do not contain a valid value.
+The closure of `decode(at:upTo:_:)` gets a `RawSpan`, which is a view of the bytes without a copy. If you leave out both numbers, the closure gets the whole section. These functions decode its bytes. They return `nil` if the bytes do not contain a valid value.
 
 | Function | What it does |
 | --- | --- |
+| `byte(at:)` | Returns one byte |
 | `integer(_:at:order:)` | Decodes an integer of a type, such as `UInt32`, in either byte order |
 | `integer(at:count:order:)` | Decodes an unsigned integer of 1 to 8 bytes |
 | `text(encoding:)` | Decodes all bytes as text in a `String.Encoding`, such as `.utf8` |
 | `text(at:count:encoding:)` | Decodes one text field |
 | `name(at:)` | Decodes the name of a chunk |
 | `offset(of:from:)` | Finds a byte |
+
+Three more help you with a signature, with unused space and with bytes that you want to keep:
+
+| Function | What it does |
+| --- | --- |
+| `starts(with:)` | Compares the first bytes with a signature, such as `"RIFF".utf8` |
+| `isZero` | Tells if all bytes are zero |
+| `[UInt8](copying:)` | Creates an array with a copy of the bytes |
 
 ```swift
 // A TAR header starts with the name of the file, in a field of 100 bytes
@@ -185,7 +210,7 @@ If your parser must read more, you have three options:
 - To give one step a limit of its own, use `limited(to:)`. This is useful for a search through a large file.
 - To look at many bytes that you do not keep, use `scan(at:upTo:)`. It costs up to 32 times less than a read.
 
-To read many values from a small section, load it into memory with `loaded()`. Later reads are faster, but they still count against the limit.
+To read many values from a small section, load it into memory with `loaded()`. Later reads are faster, but they still count against the limit. If the section is already in memory, `loaded()` copies nothing and has no cost.
 
 ## Development
 

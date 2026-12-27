@@ -165,6 +165,43 @@ struct DataValuesProperties {
         }
     }
 
+    /// The bytes of a span, one at a time and all together, are those of the array. A span starts
+    /// with each of its own beginnings, and with nothing that differs or is longer.
+    @Test(.hegel(testCases: 2_000))
+    func bytesOfSpanAreThoseOfArray() throws {
+        try property(
+            reaching: [
+                "inside", "outside", "starts with it", "differs", "too long", "zeros", "not zeros",
+            ]
+        ) { tc in
+            // Mostly zeros, so that spans with only zeros occur
+            let byte = Gen<UInt8>.element(of: [0, 0, 0, 0, 0, 0, 0, 7])
+            let bytes = try tc.draw(.array(of: byte, count: 0...12), named: "bytes")
+            let offset = try tc.draw(Self.offsets(size: bytes.count), named: "offset")
+            let prefix = try tc.draw(
+                .oneOf(
+                    Gen<Int>.int(in: 0...bytes.count).map { Array(bytes.prefix($0)) },
+                    .array(of: byte, count: 0...14)),
+                named: "prefix")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+
+            let data = Self.slice(bytes, skipping: skipped)
+            let span = data.bytes
+            #expect(
+                span.byte(at: offset)
+                    == Self.reference(bytes, at: offset, width: 1, .bigEndian).map(UInt8.init))
+            #expect(span.starts(with: prefix) == bytes.starts(with: prefix))
+            #expect(span.isZero == (bytes == [UInt8](repeating: 0, count: bytes.count)))
+            #expect([UInt8](copying: span) == bytes)
+
+            try tc.event(bytes.indices.contains(offset) ? "inside" : "outside")
+            try tc.event(span.isZero ? "zeros" : "not zeros")
+            try tc.event(
+                prefix.count > bytes.count
+                    ? "too long" : span.starts(with: prefix) ? "starts with it" : "differs")
+        }
+    }
+
     /// A field in a span has the same text as a copy of its bytes, and a field that is not inside
     /// the span has none
     @Test(.hegel(testCases: 2_000))

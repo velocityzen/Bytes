@@ -56,12 +56,16 @@ Each function that reads returns a `Result`, so you can join steps into one chai
 
 ### Decoding values
 
+- ``Swift/RawSpan/byte(at:)``
 - ``Swift/RawSpan/integer(_:at:order:)``
 - ``Swift/RawSpan/integer(at:count:order:)``
 - ``Swift/RawSpan/text(encoding:)``
 - ``Swift/RawSpan/text(at:count:encoding:)``
 - ``Swift/RawSpan/name(at:)``
 - ``Swift/RawSpan/offset(of:from:)``
+- ``Swift/RawSpan/starts(with:)``
+- ``Swift/RawSpan/isZero``
+- ``Swift/Array/init(copying:)``
 
 ### Combining steps
 

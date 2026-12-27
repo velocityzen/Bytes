@@ -81,6 +81,8 @@ public final class ByteReader {
     private let parent: ByteReader?
     /// A Boolean value that is `true` for a part in memory that came from another reader.
     private let isPart: Bool
+    /// A Boolean value that is `true` if the first window has all bytes, and never changes.
+    let isInMemory: Bool
     /// The parts of the source that are in memory. A read inside one of them does not call `fill`.
     ///
     /// Parsers go back to the same few headers again and again, and those can be far from each
@@ -159,13 +161,14 @@ public final class ByteReader {
 
     init(
         size: Int, limit: Int, windowSize: Int, parent: ByteReader? = nil, isPart: Bool = false,
-        source fill: @escaping Fill
+        isInMemory: Bool = false, source fill: @escaping Fill
     ) {
         // The numbers can come from a damaged file, and a range with a negative size crashes
         self.size = max(0, size)
         self.budget = limit
         self.parent = parent
         self.isPart = isPart
+        self.isInMemory = isInMemory
         self.windowSize = max(0, windowSize)
         self.fill = fill
     }
@@ -196,7 +199,7 @@ public final class ByteReader {
     ) {
         self.init(
             size: owner.count, limit: limit, windowSize: 0, parent: parent, isPart: parent != nil,
-            source: { _, _, _ in .success(()) })
+            isInMemory: true, source: { _, _, _ in .success(()) })
         windows[0] = Window(owner)
     }
 
@@ -215,7 +218,7 @@ public final class ByteReader {
     public func limited(to limit: Int) -> ByteReader {
         let reader = ByteReader(
             size: size, limit: limit, windowSize: windowSize,
-            parent: isPart ? self : parent ?? self, source: fill)
+            parent: isPart ? self : parent ?? self, isInMemory: isInMemory, source: fill)
         // A reader in memory has all its bytes in a window
         reader.windows = windows
         return reader

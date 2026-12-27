@@ -113,16 +113,23 @@ public struct ByteSection {
     /// }
     /// ```
     ///
+    /// If you leave out both numbers, the closure gets the whole section:
+    ///
+    /// ```swift
+    /// let title = chunk.content.decode { bytes in bytes.text(encoding: .utf8) }
+    /// ```
+    ///
     /// - Parameters:
-    ///   - offset: The offset of the first byte in the section.
-    ///   - count: The largest number of bytes to read.
+    ///   - offset: The offset of the first byte in the section. By default this is the start.
+    ///   - count: The largest number of bytes to read. By default the read continues to the end of
+    ///     the section, so a large section can go over the read limit.
     ///   - body: A closure that makes a value from the bytes. It gets fewer than `count` bytes if
     ///     the section ends first.
     /// - Returns: The value that the closure returns, or ``ByteReaderError/damaged`` if `offset` is
     ///   outside the section.
     @inlinable
     public func decode<Value>(
-        at offset: Int, upTo count: Int, _ body: (_ bytes: RawSpan) -> Value
+        at offset: Int = 0, upTo count: Int = .max, _ body: (_ bytes: RawSpan) -> Value
     ) -> Result<Value, ByteReaderError> {
         switch view(at: offset, upTo: count) {
             case .success(let view): .success(view.withSpan(body))
@@ -143,9 +150,13 @@ public struct ByteSection {
     /// Use this for a small section from which you read many values. Later reads do not use the
     /// file, so they are faster. They still count against the read limit of this section.
     ///
+    /// If the section is already in memory, this function copies nothing and has no cost. So you
+    /// can call it for each part of a part.
+    ///
     /// - Returns: A section with the same bytes, or a failure if they cannot be read.
     public func loaded() -> Result<ByteSection, ByteReaderError> {
-        readAll().map { ByteSection(reader.reader(of: $0)) }
+        reader.isInMemory
+            ? .success(self) : readAll().map { ByteSection(reader.reader(of: $0)) }
     }
 
     /// Reads one integer.

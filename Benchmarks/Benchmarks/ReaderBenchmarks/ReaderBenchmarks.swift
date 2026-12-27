@@ -73,6 +73,11 @@ let benchmarks: @Sendable () -> Void = {
         blackHole(try section.integer(UInt32.self, at: 8, order: .bigEndian).get())
     }
 
+    // A parser often loads a part of a part that is already in memory
+    benchmarkMemory("load a part of 4 KB") { section in
+        blackHole(try section.section(at: 8, count: 4_096).flatMap { $0.loaded() }.get())
+    }
+
     benchmarkFile("list 1,000 chunks", scaling: .one) { url in
         blackHole(try withSection(url) { $0.chunks(layout: .png, from: 8) }.count)
     }

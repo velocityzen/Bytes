@@ -1,19 +1,7 @@
 import Foundation
 
-/// An encoding of the text in a file.
-public enum TextEncoding: Sendable, Equatable {
-    /// UTF-8, in which a character takes one to four bytes.
-    case utf8
-    /// Latin-1, also known as ISO 8859-1, in which each byte is one character.
-    case latin1
-    /// Mac OS Roman, which old QuickTime files use.
-    case macRoman
-    /// UTF-16 in a byte order, in which a character takes two or four bytes.
-    case utf16(ByteOrder)
-}
-
 extension RawSpan {
-    /// Returns the unsigned integer at `offset`.
+    /// Returns the integer at `offset`.
     ///
     /// ```swift
     /// let bytes: [UInt8] = [0x00, 0x2A]
@@ -29,31 +17,42 @@ extension RawSpan {
     ///   - order: The order of the bytes. In `.bigEndian`, the most significant byte comes first.
     /// - Returns: The integer, or `nil` if a part of it is outside the span.
     @inlinable
-    public func integer<Value: FixedWidthInteger & UnsignedInteger & ConvertibleFromBytes>(
+    public func integer<Value: FixedWidthInteger & ConvertibleFromBytes>(
         _ type: Value.Type, at offset: Int, order: ByteOrder
     ) -> Value? {
-        guard offset >= 0, offset <= byteCount, Value.bitWidth / 8 <= byteCount - offset else {
+        guard offset >= 0, Value.bitWidth / 8 <= byteCount - offset else {
             return nil
         }
         return load(fromByteOffset: offset, as: type, order)
     }
 
-    /// All bytes as one unsigned big-endian integer.
+    /// Returns the unsigned integer in `count` bytes, starting at `offset`.
     ///
-    /// Use this for an integer whose number of bytes is not fixed. For example, the three bytes
-    /// `01 00 00` give 65,536.
+    /// Use this if no integer type has this number of bytes, or if the number comes from the file.
     ///
-    /// The value is `nil` if there are no bytes, if there are more than eight bytes, or if the
-    /// integer is too large for `Int`.
-    public var bigEndianInteger: Int? {
-        guard (1...8).contains(byteCount) else {
+    /// ```swift
+    /// let bytes: [UInt8] = [0x01, 0x00, 0x00]
+    /// let span = bytes.span.bytes
+    /// span.integer(at: 0, count: 3, order: .bigEndian)     // 65536
+    /// span.integer(at: 0, count: 3, order: .littleEndian)  // 1
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte.
+    ///   - count: The number of bytes in the integer, from 1 to 8.
+    ///   - order: The order of the bytes. In `.bigEndian`, the most significant byte comes first.
+    /// - Returns: The integer. It is `nil` if a part of it is outside the span, if `count` is not
+    ///   from 1 to 8, or if the integer is too large for `Int`.
+    public func integer(at offset: Int, count: Int, order: ByteOrder) -> Int? {
+        guard offset >= 0, (1...8).contains(count), count <= byteCount - offset else {
             return nil
         }
         var value: UInt64 = 0
-        for offset in byteOffsets {
-            value = value << 8 | UInt64(self[offset])
+        for place in offset..<offset + count {
+            value = value << 8 | UInt64(self[place])
         }
-        return Int(exactly: value)
+        // The loop reads the bytes in big-endian order
+        return Int(exactly: order == .bigEndian ? value : value.byteSwapped >> (64 - 8 * count))
     }
 
     /// Decodes the bytes as text.
@@ -67,16 +66,17 @@ extension RawSpan {
     /// let comment = chunk.decode(at: 0, upTo: chunk.size) { $0.text(encoding: .utf8) }
     /// ```
     ///
-    /// - Parameter encoding: The encoding of the bytes.
+    /// - Parameter encoding: The encoding of the bytes. Use `.utf16` for text that can start with a
+    ///   byte order mark. Without a mark, `.utf16` is big-endian. UTF-32 always gives `nil`.
     /// - Returns: The text, or `nil` if it is empty or not valid in the encoding.
-    public func text(encoding: TextEncoding) -> String? {
+    public func text(encoding: String.Encoding) -> String? {
         // In UTF-16, two zero bytes can belong to two different characters
         let beforeNUL = extracting(0..<(offset(of: 0) ?? byteCount))
         let decoded: String? =
             switch encoding {
                 // This is several times faster than `String(validating:as:)`
                 case .utf8: try? String(copying: UTF8Span(validating: Span(viewing: beforeNUL)))
-                case .latin1:
+                case .isoLatin1:
                     // ASCII text is the same in UTF-8, and a copy is much faster than the loop
                     if let text = try? UTF8Span(validating: Span(viewing: beforeNUL)),
                         text.isKnownASCII
@@ -85,9 +85,16 @@ extension RawSpan {
                     } else {
                         String(latin1: beforeNUL)
                     }
-                case .macRoman:
-                    beforeNUL.withUnsafeBytes { unsafe String(bytes: $0, encoding: .macOSRoman) }
-                case .utf16(let order): String(utf16: self, order)
+                case .utf16BigEndian: String(utf16: self, .bigEndian)
+                case .utf16LittleEndian: String(utf16: self, .littleEndian)
+                case .utf16:
+                    // The mark at the start is the character FEFF in the byte order of the text
+                    switch integer(UInt16.self, at: 0, order: .bigEndian) {
+                        case 0xFEFF: String(utf16: extracting(2...), .bigEndian)
+                        case 0xFFFE: String(utf16: extracting(2...), .littleEndian)
+                        default: String(utf16: self, .bigEndian)
+                    }
+                default: beforeNUL.withUnsafeBytes { unsafe String(bytes: $0, encoding: encoding) }
             }
         return decoded.map(\.trimmed).flatMap { $0.isEmpty ? nil : $0 }
     }
@@ -110,9 +117,9 @@ extension RawSpan {
     ///   - encoding: The encoding of the bytes.
     /// - Returns: The text. It is `nil` if the text is empty or not valid in the encoding, or if a
     ///   part of the field is outside the span.
-    public func text(at offset: Int, count: Int, encoding: TextEncoding) -> String? {
+    public func text(at offset: Int, count: Int, encoding: String.Encoding) -> String? {
         // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= byteCount, count <= byteCount - offset else {
+        guard offset >= 0, count >= 0, count <= byteCount - offset else {
             return nil
         }
         return extracting(offset..<offset + count).text(encoding: encoding)

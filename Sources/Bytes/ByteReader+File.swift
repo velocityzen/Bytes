@@ -50,10 +50,33 @@ extension ByteReader {
             },
             // Nothing was written, so a failure to close the file loses no data
             dispose: { reader in
-                reader.closeFile()
+                _ = reader.openDescriptor.map(close)
+                reader.isClosed = true
                 return .success(())
             }
         )
+    }
+
+    /// Returns a bracket that opens the file of a URL, and closes it when your closure returns.
+    ///
+    /// This is the same as ``file(at:limit:)-(String,_)`` with the path of the URL. A URL that is
+    /// not for a file, such as a web address, fails with ``ReadError/unreadable(_:code:)``.
+    ///
+    /// - Parameters:
+    ///   - url: The URL of the file.
+    ///   - limit: The total cost of the reads that each reader permits, in bytes.
+    /// - Returns: A bracket that you call with a closure. The call returns the result of the
+    ///   closure, or a failure if the file cannot be opened.
+    public static func file(
+        at url: URL, limit: Int = defaultLimit
+    ) -> Bracket<ByteReader, ReadError> {
+        // The path of a web address can also be the path of a file on this computer
+        guard url.isFileURL else {
+            return Bracket(
+                acquire: { .failure(.unreadable("its URL is not the URL of a file")) },
+                dispose: { _ in .success(()) })
+        }
+        return file(at: url.path(percentEncoded: false), limit: limit)
     }
 
     /// Creates a reader of a file that you opened.
@@ -90,15 +113,12 @@ extension ByteReader {
 
     /// Opens a file for reading and returns its descriptor.
     private static func openFile(at path: String) -> Result<Int32, ReadError> {
-        let result = path.withCString { text in
-            // Without O_NONBLOCK, opening a named pipe waits until a program writes to it
-            unsafe strlen(text) == path.utf8.count
-                ? open(text, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : nil
-        }
         // For the system the path ends at the first NUL, so it would open a different file
-        guard let descriptor = result else {
+        guard path.utf8.firstIndex(of: 0) == nil else {
             return .failure(.unreadable("its path contains a NUL character"))
         }
+        // Without O_NONBLOCK, opening a named pipe waits until a program writes to it
+        let descriptor = path.withCString { unsafe open($0, O_RDONLY | O_CLOEXEC | O_NONBLOCK) }
         return descriptor >= 0 ? .success(descriptor) : .failure(unreadable(errno))
     }
 

@@ -10,8 +10,8 @@ import Foundation
 /// - Each read has a cost, and the total cost has a limit. A read that goes over the limit fails
 ///   with ``ReadError/readLimitExceeded``.
 ///
-/// To read a file, use ``file(at:limit:)``. It opens the file, runs your closure and closes the
-/// file again:
+/// To read a file, use ``file(at:limit:)-(String,_)``. It opens the file, runs your closure and
+/// closes the file again:
 ///
 /// ```swift
 /// let withFile = ByteReader.file(at: "photo.png")
@@ -111,7 +111,7 @@ public final class ByteReader {
     /// The descriptor of the file to close after use, if the reader opened the file itself.
     var openDescriptor: Int32?
     /// A Boolean value that is `true` after the file is closed. Only the first reader sets it.
-    private var isClosed = false
+    var isClosed = false
 
     /// Creates a reader that gets its bytes from a closure.
     ///
@@ -216,8 +216,6 @@ public final class ByteReader {
             parent: isPart ? self : parent ?? self, source: fill)
         // A reader in memory has all its bytes in a window
         reader.windows = windows
-        reader.latest = latest
-        reader.oldest = oldest
         return reader
     }
 
@@ -256,9 +254,18 @@ public final class ByteReader {
     ///
     /// - Parameter isScan: A Boolean value that is `true` for a read that costs as much as a scan.
     func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<BytesView, ReadError> {
-        let cost = isScan ? count / Self.scanDiscount : count
-        if let error = charge(at: offset, count: count, cost: cost) {
-            return .failure(error)
+        // The system gives the descriptor of a closed file to the next file that opens, so a read
+        // can give bytes of the wrong file. A part in memory does not need the file.
+        if !isPart, parent?.isClosed ?? isClosed {
+            return .failure(.unreadable("the file is closed"))
+        }
+        // The sum of the offset and the count can overflow, so compare without it
+        guard offset >= 0, count >= 0, count <= size - offset else {
+            return .failure(.damaged)
+        }
+        let cost = max(isScan ? count / Self.scanDiscount : count, Self.minimumCost)
+        guard pay(cost) else {
+            return .failure(.readLimitExceeded)
         }
         let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
         lastEnd = offset + count
@@ -268,17 +275,25 @@ public final class ByteReader {
         farFills = isNear ? 0 : farFills + 1
         // After many large steps the next step is probably as large, and does not use a window
         let isAhead = count < windowSize && farFills <= 2 * windows.count
-        guard isAhead || count <= Self.firstStep else {
-            return readInSteps(at: offset, count: count, isScan: isScan)
-        }
-        var result: Result<Void, ReadError> = .success(())
-        let space = isAhead ? max(count, min(windowSize, size - offset)) : count
-        let bytes = [UInt8](capacity: space) { result = fill(&$0, offset, isScan) }
-        if case .failure(let error) = result {
-            return .failure(error)
+        let space = isAhead ? min(windowSize, size - offset) : count
+        var bytes: [UInt8] = []
+        // The size of a source can be much larger than what the source can give. For example, a
+        // hostile file can use one piece of a joined section a million times. Memory for all the
+        // bytes at once can crash the process, so each step at most doubles the memory.
+        while bytes.count < space {
+            let start = bytes.count
+            let step = min(max(start, Self.firstStep), space - start)
+            var result: Result<Void, ReadError> = .success(())
+            bytes.append(addingCapacity: step) { result = fill(&$0, offset + start, isScan) }
+            if case .failure(let error) = result {
+                return .failure(error)
+            }
+            if bytes.count < start + step {
+                break
+            }
         }
         guard bytes.count >= count else {
-            return .failure(.endedEarly)
+            return .failure(.unreadable("it got shorter while it was read"))
         }
         if isAhead {
             windows[oldest] = Window(.array(bytes), at: offset)
@@ -286,90 +301,6 @@ public final class ByteReader {
             oldest = (oldest + 1) % windows.count
         }
         return .success(BytesView(owner: .array(bytes), range: 0..<count))
-    }
-
-    /// Reads exactly `count` bytes in steps. Each step at most doubles the memory of the read.
-    ///
-    /// The size of a source can be much larger than what the source can give. For example, a
-    /// hostile file can use one piece of a joined section a million times. Memory for all the bytes
-    /// at once is then more than the process can have, and the process crashes.
-    private func readInSteps(
-        at offset: Int, count: Int, isScan: Bool
-    ) -> Result<BytesView, ReadError> {
-        var bytes: [UInt8] = []
-        while bytes.count < count {
-            let start = bytes.count
-            let step = min(max(start, Self.firstStep), count - start)
-            let result = append(step, at: offset + start, to: &bytes, isScan: isScan)
-            if case .failure(let error) = result {
-                return .failure(error)
-            }
-        }
-        return .success(BytesView(owner: .array(bytes), range: 0..<count))
-    }
-
-    /// Takes exactly `count` bytes from the source, and appends them to an array.
-    private func append(
-        _ count: Int, at offset: Int, to bytes: inout [UInt8], isScan: Bool
-    ) -> Result<Void, ReadError> {
-        let end = bytes.count + count
-        var result: Result<Void, ReadError> = .success(())
-        bytes.append(addingCapacity: count) { result = fill(&$0, offset, isScan) }
-        if case .success = result, bytes.count < end {
-            return .failure(.endedEarly)
-        }
-        return result
-    }
-
-    /// Reads exactly `count` bytes, and passes them to a closure that does not keep them.
-    ///
-    /// Use this for many long reads in a row, because they can all use the same memory.
-    ///
-    /// - Parameters:
-    ///   - offset: The offset of the first byte in the file.
-    ///   - count: The number of bytes to read.
-    ///   - buffer: The memory for the bytes. Start with an empty array, and pass it to each read.
-    ///   - body: A closure that makes a value from the bytes.
-    /// - Returns: The value that the closure returns, or a failure for the same reasons as
-    ///   ``read(at:count:)``.
-    func withBytes<Value>(
-        at offset: Int, count: Int, buffer: inout [UInt8], _ body: (_ bytes: RawSpan) -> Value
-    ) -> Result<Value, ReadError> {
-        if let error = charge(at: offset, count: count, cost: count) {
-            return .failure(error)
-        }
-        lastEnd = offset + count
-        if let view = kept(at: offset, count: count) {
-            return .success(view.withSpan(body))
-        }
-        buffer.removeAll(keepingCapacity: true)
-        return append(count, at: offset, to: &buffer, isScan: false)
-            .map { body(buffer.span.bytes) }
-    }
-
-    /// Takes the cost of a read from the budget, if the read is inside the source.
-    ///
-    /// - Returns: The reason why the reader does not permit the read, or `nil` if it does.
-    private func charge(at offset: Int, count: Int, cost: Int) -> ReadError? {
-        // The system gives the descriptor of a closed file to the next file that opens, so a read
-        // can give bytes of the wrong file
-        if !isPart, parent?.isClosed ?? isClosed {
-            return .closed
-        }
-        // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
-            return .damaged
-        }
-        return pay(max(cost, Self.minimumCost)) ? nil : .readLimitExceeded
-    }
-
-    /// Closes the file, if the reader opened it. Later reads of all its sections then fail.
-    ///
-    /// A part that ``ByteSection/loaded()`` put in memory does not need the file, so it still works.
-    func closeFile() {
-        _ = openDescriptor.map(close)
-        openDescriptor = nil
-        isClosed = true
     }
 
     /// Takes a cost from the budget. Returns `false`, and takes nothing, if too little is left.
@@ -401,13 +332,6 @@ public final class ByteReader {
         }
         return nil
     }
-}
-
-extension ReadError {
-    /// The source has fewer bytes than its size says.
-    fileprivate static let endedEarly = ReadError.unreadable("it got shorter while it was read")
-    /// The closure that got the reader returned, and the bracket closed the file.
-    fileprivate static let closed = ReadError.unreadable("the file is closed")
 }
 
 /// A part of a source that is in memory.

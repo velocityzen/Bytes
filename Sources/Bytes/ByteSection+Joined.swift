@@ -56,7 +56,7 @@ private struct JoinedSections {
         to bytes: inout OutputSpan<UInt8>, at offset: Int, isScan: Bool
     ) -> Result<Void, ReadError> {
         var index = self.index(at: offset)
-        while !bytes.isFull, sections.indices.contains(index) {
+        while !bytes.isFull {
             let start = offset + bytes.count - starts[index]
             switch sections[index].view(at: start, upTo: bytes.freeCapacity, isScan: isScan) {
                 case .failure(let error): return .failure(error)

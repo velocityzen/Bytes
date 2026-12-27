@@ -63,7 +63,7 @@ A parser that takes a `ByteSection` works the same way with each of these source
 
 | Source | How to create a reader |
 | --- | --- |
-| A path | `ByteReader.file(at: path)` |
+| A path or a `URL` | `ByteReader.file(at: path)` |
 | A file that you opened | `ByteReader.file(descriptor: descriptor)` |
 | Bytes in memory | `ByteReader(bytes)`, with `[UInt8]` or `Data` |
 | Your own source | `ByteReader(size:limit:windowSize:fill:)` |
@@ -76,7 +76,7 @@ A read returns the bytes as `[UInt8]`.
 | --- | --- |
 | `read(at:count:)` | Reads an exact number of bytes |
 | `read(at:upTo:)` | Reads fewer bytes if the section ends first |
-| `integer(_:at:order:)` | Reads one unsigned integer |
+| `integer(_:at:order:)` | Reads one integer |
 | `decode(at:upTo:_:)` | Reads a header with several fields in one read |
 | `section(at:count:)` | Returns a smaller section, without a read |
 | `ByteSection.joined(_:)` | Joins pieces of a file into one section |
@@ -100,9 +100,9 @@ The closure of `decode(at:upTo:_:)` gets a `RawSpan`, which is a view of the byt
 
 | Function | What it does |
 | --- | --- |
-| `integer(_:at:order:)` | Decodes an unsigned integer in either byte order |
-| `bigEndianInteger` | Decodes all bytes as one integer |
-| `text(encoding:)` | Decodes all bytes as text in UTF-8, UTF-16, Latin-1 or Mac OS Roman |
+| `integer(_:at:order:)` | Decodes an integer of a type, such as `UInt32`, in either byte order |
+| `integer(at:count:order:)` | Decodes an unsigned integer of 1 to 8 bytes |
+| `text(encoding:)` | Decodes all bytes as text in a `String.Encoding`, such as `.utf8` |
 | `text(at:count:encoding:)` | Decodes one text field |
 | `name(at:)` | Decodes the name of a chunk |
 | `offset(of:from:)` | Finds a byte |
@@ -112,6 +112,22 @@ The closure of `decode(at:upTo:_:)` gets a `RawSpan`, which is a view of the byt
 let name = file.decode(at: 0, upTo: 512) { header in
     header.text(at: 0, count: 100, encoding: .utf8)
 }
+```
+
+A bitmask is an integer in which each bit is one setting. To decode a bitmask, read the integer and make an `OptionSet` from it:
+
+```swift
+struct Features: OptionSet {
+    let rawValue: UInt8
+    static let animation = Self(rawValue: 1 << 1)
+    static let alpha = Self(rawValue: 1 << 4)
+}
+
+// The first byte of the VP8X chunk tells which features a WebP image has
+let features = file.chunk(named: "VP8X", layout: .riff, from: 12)
+    .mapFound { header in
+        header.integer(UInt8.self, at: 0, order: .littleEndian).map(Features.init(rawValue:))
+    }
 ```
 
 To decode bytes that you already have, get a `RawSpan` from them. For an array, use `bytes.span.bytes`. For `Data`, use `data.bytes`.

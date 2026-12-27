@@ -43,9 +43,6 @@ public enum ChunkLayout: Sendable {
     /// The length comes first, then the name. The length is big-endian and includes only the
     /// content. A checksum of four bytes follows the content. The library does not use it.
     case png
-
-    /// The number of bytes in the shortest header of a chunk.
-    fileprivate static let headerLength = 8
 }
 
 extension ByteSection {
@@ -138,12 +135,12 @@ extension ByteSection {
         section(from: 12)
     }
 
-    /// The last offset at which enough bytes are left for the header of a chunk.
+    /// The last offset at which enough bytes are left for the shortest header of a chunk.
     ///
     /// The value is at least -1, also in a section that is too short for a header. So a negative
     /// offset always leads to a read, which fails, and never looks like the end of the chunks.
     private var lastChunkOffset: Int {
-        max(-1, size - ChunkLayout.headerLength)
+        max(-1, size - 8)
     }
 
     /// Reads the header of the chunk at `offset`.
@@ -184,69 +181,51 @@ private struct ChunkExtent {
     /// The size of the padding or the checksum that follows the content.
     let trailer: Int
 
-    /// Decodes the header of a chunk.
+    /// Decodes the header of a chunk in a section that has `available` bytes from there.
     ///
-    /// Returns `nil` if the length is not valid, or if it is larger than the number of bytes that
-    /// are `available`.
+    /// Returns `nil` if the header is not complete. The content can be longer than the section, or
+    /// have a negative size.
     init?(_ bytes: RawSpan, _ layout: ChunkLayout, available: Int) {
-        let isLengthFirst =
-            switch layout {
-                case .iso, .png: true
-                case .riff, .iff: false
-            }
-        let order: ByteOrder =
-            switch layout {
-                case .riff: .littleEndian
-                case .iso, .iff, .png: .bigEndian
-            }
-        guard let name = bytes.name(at: isLengthFirst ? 4 : 0),
-            let length = bytes.integer(UInt32.self, at: isLengthFirst ? 0 : 4, order: order)
+        let isNameFirst = layout == .riff || layout == .iff
+        let order: ByteOrder = layout == .riff ? .littleEndian : .bigEndian
+        guard let name = bytes.name(at: isNameFirst ? 0 : 4),
+            let length = bytes.integer(UInt32.self, at: isNameFirst ? 4 : 0, order: order)
         else {
             return nil
         }
-        self.name = name
-
         var header = 8
         // On a device with 32 bits, a length can be more than the largest `Int`
         var content = Int(clamping: length)
-        if layout == .riff || layout == .iff {
-            content = min(content, max(0, available - header))
+        var trailer = 0
+        switch layout {
+            // Zero means that the box continues to the end
+            case .iso where length == 0: content = available - header
+            // One means that a length of 64 bits follows the name
+            case .iso where length == 1:
+                guard
+                    let long = bytes.integer(UInt64.self, at: 8, order: .bigEndian).flatMap(
+                        Int.init(exactly:))
+                else {
+                    return nil
+                }
+                header = 16
+                content = long - header
+            case .iso: content -= header
+            case .png: trailer = 4
+            // If no chunk follows a `data` chunk without a length, it contains the sound of a
+            // recording that was interrupted
+            case .riff
+            where length == 0 && name == "data" && bytes.byteCount >= 12
+                && (8..<12).contains(where: { !(0x20...0x7E).contains(bytes[$0]) }):
+                content = available - header
+            case .riff, .iff:
+                content = min(content, available - header)
+                trailer = content % 2
         }
-        // If no chunk follows a `data` chunk without a length, it contains the sound of a recording
-        // that was interrupted
-        if layout == .riff, length == 0, name == "data",
-            let next = bytes.name(at: header), !next.isASCII
-        {
-            content = available - header
-        }
-        if layout == .iso {
-            switch length {
-                // Zero means that the box continues to the end
-                case 0: content = available - header
-                // One means that a length of 64 bits follows the name
-                case 1:
-                    header = 16
-                    guard
-                        let long = bytes.integer(UInt64.self, at: 8, order: .bigEndian).flatMap(
-                            Int.init(exactly:)), long >= header
-                    else {
-                        return nil
-                    }
-                    content = long - header
-                default: content -= header
-            }
-        }
-        guard content >= 0, content <= available - header else {
-            return nil
-        }
+        self.name = name
         self.header = header
         self.content = content
-        self.trailer =
-            switch layout {
-                case .iso: 0
-                case .riff, .iff: content % 2
-                case .png: 4
-            }
+        self.trailer = trailer
     }
 }
 

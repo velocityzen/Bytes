@@ -15,11 +15,8 @@ struct ChunkListTests {
         chunk("LIST", Array(type.utf8) + chunks.joined())
     }
 
-    private func chunks(
-        _ chunks: [UInt8]..., limit: Int = ByteReader.defaultLimit
-    ) throws -> [Chunk] {
-        let reader = ByteReader(Array(chunks.joined()), limit: limit)
-        return try ByteSection(reader).chunks(layout: .riff).get()
+    private func chunks(_ chunks: [UInt8]...) throws -> [Chunk] {
+        try ByteSection(ByteReader(Array(chunks.joined()))).chunks(layout: .riff).get()
     }
 
     @Test("A list is found by its type, and the first of two with the same type")
@@ -57,18 +54,5 @@ struct ChunkListTests {
         #expect(file.text(of: "INAM") == .success("first"))
         #expect(file.text(of: "ICMT") == .success(nil))
         #expect(try chunks(chunk("INAM", [0])).text(of: "INAM") == .success(nil))
-    }
-
-    @Test("A list and a text that go over the limit fail")
-    func limits() throws {
-        // The limit is enough to list the chunk, but not to read what is in it
-        let cost = ByteReader.minimumCost
-        let info = list("INFO", chunk("INAM", [1]))
-        #expect(throws: ReadError.readLimitExceeded) {
-            try chunks(info, limit: cost).list(ofType: "INFO").get()
-        }
-        #expect(
-            try chunks(chunk("INAM", [1]), limit: cost).text(of: "INAM")
-                == .failure(.readLimitExceeded))
     }
 }

@@ -38,14 +38,6 @@ public struct ChunkName: Hashable, Sendable {
         self.init(code: scalars.reduce(0) { $0 << 8 | $1.value })
     }
 
-    /// A Boolean value that indicates whether all bytes are visible ASCII characters or spaces.
-    ///
-    /// This is true for the names of all RIFF chunks.
-    var isASCII: Bool {
-        let bytes = bitCast(code, to: InlineArray<4, UInt8>.self)
-        return bytes.indices.allSatisfy { (0x20...0x7E).contains(bytes[$0]) }
-    }
-
     /// The name as a string of four Latin-1 characters.
     public var text: String {
         let bytes = bitCast(code.bigEndian, to: InlineArray<4, UInt8>.self)
@@ -64,12 +56,10 @@ extension ChunkName: ExpressibleByStringLiteral {
         if name.hasPointerRepresentation, name.utf8CodeUnitCount == 4, name.isASCII {
             let bytes = unsafe UnsafeRawPointer(name.utf8Start)
             self.init(code: UInt32(bigEndian: unsafe bytes.loadUnaligned(as: UInt32.self)))
+        } else if let name = ChunkName(name.description) {
+            self = name
         } else {
-            let scalars = name.description.unicodeScalars
-            precondition(
-                scalars.count == 4 && scalars.allSatisfy { $0.value < 0x100 },
-                "the name of a chunk has four Latin-1 characters")
-            self.init(code: scalars.reduce(0) { $0 << 8 | $1.value })
+            preconditionFailure("the name of a chunk has four Latin-1 characters")
         }
     }
 }

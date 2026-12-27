@@ -4,7 +4,8 @@
 
 ### Opening a file
 
-- ``file(at:limit:)``
+- ``file(at:limit:)-(String,_)``
+- ``file(at:limit:)-(URL,_)``
 - ``file(descriptor:limit:)``
 
 ### Reading from another source

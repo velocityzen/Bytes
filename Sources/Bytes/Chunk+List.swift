@@ -36,7 +36,7 @@ extension [Chunk] {
         firstValue { chunk in
             chunk.name == name
                 ? chunk.content.decode(at: 0, upTo: chunk.content.size) {
-                    $0.text(encoding: .utf8) ?? $0.text(encoding: .latin1)
+                    $0.text(encoding: .utf8) ?? $0.text(encoding: .isoLatin1)
                 }
                 : .success(nil)
         }

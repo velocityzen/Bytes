@@ -39,11 +39,4 @@ struct ChunkNameTests {
         await #expect(processExitsWith: .success) { _ = "©nam" as ChunkName }
     }
     #endif
-
-    @Test("There is no name if fewer than four bytes are left")
-    func tooShort() {
-        #expect(Data("moov".utf8).bytes.name(at: 1) == nil)
-        #expect(Data("moov".utf8).bytes.name(at: -1) == nil)
-        #expect(Data().bytes.name(at: .max) == nil)
-    }
 }

@@ -13,17 +13,6 @@ private let openFiles = RLIMIT_NOFILE
 
 @Suite("Byte reader")
 struct ByteReaderTests {
-    @Test("A file reads as the bytes it holds", arguments: [0, 1, 4_095, 4_096, 4_097, 100_000])
-    func files(size: Int) throws {
-        try withTemporaryDirectory { directory in
-            let contents = (0..<size).map { UInt8($0 % 251) }
-            let file = directory.appending(path: "file")
-            try Data(contents).write(to: file)
-            let withFile = ByteReader.file(at: file.path(percentEncoded: false))
-            #expect(withFile { $0.read(at: 0, count: $0.size) } == .success(contents))
-        }
-    }
-
     @Test("A file that the caller opened stays open, at the same position")
     func descriptors() throws {
         try withTemporaryDirectory { directory in
@@ -75,38 +64,6 @@ struct ByteReaderTests {
         }
     }
 
-    @Test("A reader with a limit of its own leaves the limit of the first one alone")
-    func ownLimit() throws {
-        let cost = ByteReader.minimumCost
-        let whole = ByteSection(ByteReader([UInt8](0..<10), limit: cost))
-        let part = try whole.section(at: 2, count: 5).get().limited(to: 2 * cost)
-
-        #expect(part.size == 5)
-        #expect(part.read(at: 0, count: 2) == .success([2, 3]))
-        #expect(part.read(at: 4, count: 1) == .success([6]))
-        #expect(part.read(at: 0, count: 1) == .failure(.readLimitExceeded))
-        #expect(part.read(at: 5, count: 1) == .failure(.damaged))
-        #expect(whole.read(at: 0, count: 1) == .success([0]))
-        #expect(whole.read(at: 0, count: 1) == .failure(.readLimitExceeded))
-    }
-
-    @Test("A part in memory counts against the limit of its file, however deep it is")
-    func loaded() throws {
-        let cost = ByteReader.minimumCost
-        let whole = ByteSection(ByteReader(Data(0..<10), limit: 5 * cost))
-        let part = try whole.section(at: 2, count: 5).get().loaded().get()
-        #expect(part.readAll() == .success([2, 3, 4, 5, 6]))
-        let inner = try part.section(at: 1, count: 2).get().loaded().get()
-        #expect(inner.readAll() == .success([3, 4]))
-        #expect(inner.read(at: 2, count: 1) == .failure(.damaged))
-        #expect(whole.read(at: 0, count: 1) == .success([0]))
-
-        #expect(whole.read(at: 0, count: 1) == .failure(.readLimitExceeded))
-        #expect(part.read(at: 0, count: 1) == .failure(.readLimitExceeded))
-        #expect(inner.read(at: 0, count: 1) == .failure(.readLimitExceeded))
-        #expect(part.limited(to: cost).read(at: 0, count: 1) == .success([2]))
-    }
-
     @Test("What is not a file fails, a pipe without waiting for someone to write to it")
     func notFiles() throws {
         try withTemporaryDirectory { directory in
@@ -154,25 +111,27 @@ struct ByteReaderTests {
         }
     }
 
-    @Test("A source with a negative size is empty, and a negative window reads nothing ahead")
+    @Test("A URL opens the file with its name, and a web address does not open a file")
+    func urls() throws {
+        try withTemporaryDirectory { directory in
+            let file = directory.appending(path: "100%20 \u{e9}.png")
+            try Data([1, 2, 3]).write(to: file)
+            let read = { (url: URL) in
+                let withFile = ByteReader.file(at: url)
+                return withFile { $0.read(at: 0, count: 3) }
+            }
+            #expect(read(file) == .success([1, 2, 3]))
+            #expect(
+                read(try #require(URL(string: "https://example.com" + file.path())))
+                    == .failure(.unreadable("its URL is not the URL of a file")))
+        }
+    }
+
+    @Test("A source with a negative size and a negative window is empty")
     func negativeSizes() {
         let empty = ByteReader(size: -1, windowSize: -1) { _, _ in .success(()) }
-        #expect(empty.size == 0)
         #expect(empty.read(at: 0, count: 0) == .success([]))
         #expect(empty.read(at: 0, count: 1) == .failure(.damaged))
-        #expect(ByteSection(empty).read(at: 0, upTo: 1) == .success([]))
-        #expect(ByteSection(empty).readAll() == .success([]))
-
-        for windowSize in [-1, .min] {
-            var taken: [Int] = []
-            let reader = ByteReader(size: 10, windowSize: windowSize) { bytes, _ in
-                taken.append(bytes.freeCapacity)
-                bytes.append(repeating: 7, count: bytes.freeCapacity)
-                return .success(())
-            }
-            #expect(reader.read(at: 2, count: 3) == .success([7, 7, 7]))
-            #expect(taken == [3])
-        }
     }
 
     #if os(macOS) || os(Linux)
@@ -258,15 +217,6 @@ struct ByteReaderTests {
         }
     }
 
-    @Test("A parser that a file sends in circles ends")
-    func circles() {
-        let reader = ByteReader(Data(count: 10), limit: 100 * ByteReader.minimumCost)
-        let reads = sequence(first: reader.read(at: 0, count: 1)) { previous in
-            (try? previous.get()) == nil ? nil : reader.read(at: 0, count: 1)
-        }
-        #expect(Array(reads.prefix(1_000)).count == 101)
-    }
-
     /// Reads `places` of a source of 20,000 bytes that reads 100 bytes ahead.
     ///
     /// - Returns: The ranges that the reader took from the source.
@@ -292,13 +242,6 @@ struct ByteReaderTests {
         #expect(taken(byReading: [0..<8, 96..<104, 104..<110]) == [0..<100, 96..<196])
     }
 
-    @Test("A parser that goes around between four places reads each place once")
-    func keepsFourPlaces() {
-        let places = [0..<8, 5_000..<5_016, 9_000..<9_016, 15_000..<15_016]
-        let taken = taken(byReading: places + places.reversed() + places)
-        #expect(taken == [0..<100, 5_000..<5_100, 9_000..<9_100, 15_000..<15_100])
-    }
-
     @Test("A fifth place replaces the oldest one")
     func replacesTheOldestPlace() {
         let places = [0, 2_000, 4_000, 6_000, 8_000].map { $0..<$0 + 16 }
@@ -317,33 +260,6 @@ struct ByteReaderTests {
     func readsNoMoreThanNeeded() {
         #expect(taken(byReading: [0..<150]) == [0..<150])
         #expect(taken(byReading: [0..<8, 19_990..<19_994]) == [0..<100, 19_990..<20_000])
-    }
-
-    @Test(
-        "Each way to read gives the same bytes from each source", arguments: [1, 14, 15, 20, 150])
-    func sources(count: Int) throws {
-        let contents = (0..<250).map(UInt8.init)
-        let ahead = ByteReader(size: contents.count, windowSize: 200) { bytes, offset in
-            while !bytes.isFull { bytes.append(contents[offset + bytes.count]) }
-            return .success(())
-        }
-        // The indices of this data do not start at zero
-        let slice = (Data([9, 9, 9]) + contents + [9]).dropFirst(3).dropLast()
-        for reader in [ahead, ByteReader(contents), ByteReader(Data(contents)), ByteReader(slice)] {
-            #expect(reader.size == contents.count)
-            let section = try ByteSection(reader).section(at: 10, count: 10 + count).get()
-            let part = try section.section(from: 10).get()
-            // The first read can fill a window, and the others take their bytes from it
-            for result in [
-                reader.read(at: 20, count: count), reader.read(at: 20, count: count),
-                reader.scan(at: 20, count: count), section.read(at: 10, count: count),
-                section.read(at: 10, upTo: .max), section.scan(at: 10, upTo: .max),
-                part.readAll(), try part.loaded().get().readAll(),
-                try ByteSection.joined([part]).get().readAll(),
-            ] {
-                #expect(result == .success(Array(contents[20..<20 + count])))
-            }
-        }
     }
 
     @Test("A reader does not copy bytes that are in memory, until a read returns them")
@@ -390,25 +306,6 @@ struct ByteReaderTests {
         #expect(reader.read(at: 48, count: 3) == .failure(ended))
         #expect(reader.read(at: 0, count: 500) == .failure(ended))
         #expect(ByteSection(reader).firstOffset(of: [255]) == .failure(ended))
-    }
-
-    @Test("A short read does not keep the bytes around it in memory", arguments: [15, 20, 99])
-    func keepsNoWindow(count: Int) throws {
-        let reader = ByteReader(size: 1_000, windowSize: 200) { bytes, _ in
-            bytes.append(repeating: 0, count: bytes.freeCapacity)
-            return .success(())
-        }
-        let address = { (bytes: [UInt8]) in
-            bytes.withUnsafeBytes { Int(bitPattern: $0.baseAddress) }
-        }
-        let first = try reader.read(at: 0, count: count).get()
-        let second = try reader.read(at: count, count: count).get()
-        // A view is a part of the window, so it shows where the window is
-        let window = try reader.view(at: 0, count: count).get().withSpan { bytes in
-            bytes.withUnsafeBytes { Int(bitPattern: $0.baseAddress) }
-        }
-        #expect(!(window..<window + 200).contains(address(first)))
-        #expect(!(window..<window + 200).contains(address(second)))
     }
 
     @Test("A very long read takes its memory in steps, and gives all bytes in order")

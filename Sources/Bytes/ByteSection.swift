@@ -50,18 +50,6 @@ public struct ByteSection {
         view(at: offset, count: count).map(\.array)
     }
 
-    /// Reads exactly `count` bytes, and passes them to a closure that does not keep them.
-    ///
-    /// See ``ByteReader/withBytes(at:count:buffer:_:)``.
-    func withBytes<Value>(
-        at offset: Int, count: Int, buffer: inout [UInt8], _ body: (_ bytes: RawSpan) -> Value
-    ) -> Result<Value, ReadError> {
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
-            return .failure(.damaged)
-        }
-        return reader.withBytes(at: start + offset, count: count, buffer: &buffer, body)
-    }
-
     /// Reads up to `count` bytes, starting at `offset`.
     ///
     /// - Parameters:
@@ -70,7 +58,7 @@ public struct ByteSection {
     /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
     ///   fewer than `count` bytes if the section ends first.
     public func read(at offset: Int, upTo count: Int) -> Result<[UInt8], ReadError> {
-        read(at: offset, count: min(count, self.count(from: offset)))
+        view(at: offset, upTo: count).map(\.array)
     }
 
     /// Reads up to `count` bytes for code in this library that does not pass them on.
@@ -89,7 +77,7 @@ public struct ByteSection {
     @usableFromInline
     func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<BytesView, ReadError> {
         // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+        guard offset >= 0, count >= 0, count <= size - offset else {
             return .failure(.damaged)
         }
         return reader.view(at: start + offset, count: count, isScan: isScan)
@@ -157,7 +145,7 @@ public struct ByteSection {
         readAll().map { ByteSection(reader.reader(of: $0)) }
     }
 
-    /// Reads one unsigned integer.
+    /// Reads one integer.
     ///
     /// ```swift
     /// let width = header.integer(UInt32.self, at: 0, order: .bigEndian)
@@ -172,17 +160,14 @@ public struct ByteSection {
     ///   - order: The order of the bytes. In `.bigEndian`, the most significant byte comes first.
     /// - Returns: The integer, or ``ReadError/damaged`` if a part of it is outside the section.
     @inlinable
-    public func integer<Value: FixedWidthInteger & UnsignedInteger & ConvertibleFromBytes>(
+    public func integer<Value: FixedWidthInteger & ConvertibleFromBytes>(
         _ type: Value.Type, at offset: Int, order: ByteOrder
     ) -> Result<Value, ReadError> {
         // A switch, because the compiler does not specialize `flatMap` here
         switch view(at: offset, count: Value.bitWidth / 8) {
-            case .failure(let error): return .failure(error)
             case .success(let view):
-                guard let value = view.withSpan({ $0.integer(type, at: 0, order: order) }) else {
-                    return .failure(.damaged)
-                }
-                return .success(value)
+                .success(view.withSpan { $0.load(fromByteOffset: 0, as: type, order) })
+            case .failure(let error): .failure(error)
         }
     }
 
@@ -196,7 +181,7 @@ public struct ByteSection {
     /// - Returns: The part, or ``ReadError/damaged`` if some of it is outside this section.
     public func section(at offset: Int, count: Int) -> Result<ByteSection, ReadError> {
         // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+        guard offset >= 0, count >= 0, count <= size - offset else {
             return .failure(.damaged)
         }
         return .success(ByteSection(reader: reader, start: start + offset, size: count))

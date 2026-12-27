@@ -1,7 +1,10 @@
 import Foundation
 
-/// The number of bytes that a search reads at once.
+/// The number of bytes that a search reads first. Each later window is twice as long as the one
+/// before, so a long search needs few reads, and a short one does not read much too far.
 private let searchWindow = 65_536
+/// The number of bytes at which the windows of a search stop growing.
+private let largestSearchWindow = 1_048_576
 
 extension ByteSection {
     /// Finds the first place where a sequence of bytes occurs in the section.
@@ -10,10 +13,11 @@ extension ByteSection {
     /// let offset = file.firstOffset(of: "%PDF-".utf8)
     /// ```
     ///
-    /// The search reads a small part of the section at a time, so a large section takes no more
-    /// memory than a small one. It stops at the first match. The cost is about the number of bytes
-    /// before the match, or the size of the section if there is no match. For a pattern of more
-    /// than 32 KB, it can be twice as much.
+    /// The search reads a part of the section at a time, so a large section takes no more memory
+    /// than a small one. The first part is 64 KB, and each later part is twice as long, up to 1 MB.
+    /// The search stops after the part with the first match. So the cost can be about 1 MB more
+    /// than the number of bytes before the match. If there is no match, the cost is about the size
+    /// of the section. For a very long pattern, it can be twice as much.
     ///
     /// The search fails with ``ReadError/readLimitExceeded`` if it goes over the read limit. To
     /// search a large section, use ``limited(to:)`` to give the search a limit of its own.
@@ -35,46 +39,38 @@ extension ByteSection {
         lastOffset(of: Array(pattern), window: searchWindow)
     }
 
+    // Two windows share the bytes in which a match can start in one and end in the other. More than
+    // half of each window is new, so a search reads each byte at most twice.
+
     func firstOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ReadError> {
-        // Two windows share the bytes in which a match can start in one and end in the other
-        let shared = max(0, pattern.count - 1)
-        // More than half of each window is new, so the search reads each byte at most twice
-        let window = max(window, 2 * pattern.count)
-        var buffer: [UInt8] = []
+        var window = max(window, 2 * pattern.count)
         var start = 0
         while size - start >= pattern.count {
-            let end = start + min(window, size - start)
-            switch find(pattern, in: start..<end, &buffer, { $0.firstOffset(of: $1) }) {
-                case .success(nil) where end < size: start = end - shared
-                case let result: return result
+            switch decode(at: start, upTo: window, { $0.firstOffset(of: pattern.span.bytes) }) {
+                case .success(nil):
+                    start += window - pattern.count + 1
+                    window = max(window, min(2 * window, largestSearchWindow))
+                case .success(let match?): return .success(start + match)
+                case .failure(let error): return .failure(error)
             }
         }
         return .success(nil)
     }
 
     func lastOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ReadError> {
-        let shared = max(0, pattern.count - 1)
-        let window = max(window, 2 * pattern.count)
-        var buffer: [UInt8] = []
+        var window = max(window, 2 * pattern.count)
         var end = size
         while end >= pattern.count {
             let start = max(0, end - window)
-            switch find(pattern, in: start..<end, &buffer, { $0.lastOffset(of: $1) }) {
-                case .success(nil) where start > 0: end = start + shared
-                case let result: return result
+            switch decode(at: start, upTo: end - start, { $0.lastOffset(of: pattern.span.bytes) }) {
+                case .success(nil):
+                    end = start + pattern.count - 1
+                    window = max(window, min(2 * window, largestSearchWindow))
+                case .success(let match?): return .success(start + match)
+                case .failure(let error): return .failure(error)
             }
         }
         return .success(nil)
-    }
-
-    /// Searches one window, and returns the offset of the match in the section.
-    private func find(
-        _ pattern: [UInt8], in window: Range<Int>, _ buffer: inout [UInt8],
-        _ search: (_ bytes: RawSpan, _ pattern: RawSpan) -> Int?
-    ) -> Result<Int?, ReadError> {
-        withBytes(at: window.lowerBound, count: window.count, buffer: &buffer) { bytes in
-            search(bytes, pattern.span.bytes).map { window.lowerBound + $0 }
-        }
     }
 }
 

@@ -62,9 +62,13 @@ extension ByteReader {
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
             return .failure(.unreadable("it is not a file"))
         }
+        // Only a device with 32 bits has files that are too large
+        guard let size = Int(exactly: info.st_size) else {
+            return .failure(.unreadable("it is too large"))
+        }
         return .success(
             ByteReader(
-                size: Int(info.st_size), limit: limit, windowSize: windowSize
+                size: size, limit: limit, windowSize: windowSize
             ) { buffer, offset in
                 read(from: descriptor, at: offset, into: buffer)
             })

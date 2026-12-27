@@ -138,7 +138,8 @@ private struct ChunkExtent {
         self.name = name
 
         var header = 8
-        var content = Int(length)
+        // On a device with 32 bits, a length can be more than the largest `Int`
+        var content = Int(clamping: length)
         if layout == .riff || layout == .iff {
             content = min(content, max(0, available - header))
         }

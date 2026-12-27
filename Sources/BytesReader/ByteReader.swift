@@ -103,14 +103,18 @@ public final class ByteReader {
         // After many large steps the next step is probably as large, and does not use a window
         let isAhead = count < windowSize && farFills <= 2 * windows.count
         var data = Data(count: isAhead ? max(count, min(windowSize, size - offset)) : count)
-        return data.withUnsafeMutableBytes { fill($0, at: offset, atLeast: count) }.map { filled in
+        // One closure for the check and the window, because each closure more counts references
+        return data.withUnsafeMutableBytes { fill($0, offset) }.flatMap { filled in
+            guard filled >= count else {
+                return .failure(.endedEarly)
+            }
             guard isAhead else {
-                return data
+                return .success(data)
             }
             windows[oldest] = Window(data.prefix(filled), at: offset)
             latest = oldest
             oldest = (oldest + 1) % windows.count
-            return data.prefix(count)
+            return .success(data.prefix(count))
         }
     }
 
@@ -138,8 +142,10 @@ public final class ByteReader {
         }
         return buffer.withUnsafeMutableBytes { bytes in
             let bytes = UnsafeMutableRawBufferPointer(rebasing: bytes[..<count])
-            return fill(bytes, at: offset, atLeast: count)
-                .map { _ in body(UnsafeRawBufferPointer(bytes)) }
+            return fill(bytes, offset).flatMap { filled in
+                filled >= count
+                    ? .success(body(UnsafeRawBufferPointer(bytes))) : .failure(.endedEarly)
+            }
         }
     }
 
@@ -159,16 +165,6 @@ public final class ByteReader {
         return nil
     }
 
-    /// Fills a buffer, and fails if the source has fewer than `count` bytes for it.
-    private func fill(
-        _ buffer: UnsafeMutableRawBufferPointer, at offset: Int, atLeast count: Int
-    ) -> Result<Int, ReadError> {
-        fill(buffer, offset).flatMap { filled in
-            filled >= count
-                ? .success(filled) : .failure(.unreadable("it got shorter while it was read"))
-        }
-    }
-
     /// Returns the bytes from a window, or `nil` if no window has them all.
     ///
     /// The range must be inside the source, so that the sum of the offset and the count is valid.
@@ -185,6 +181,11 @@ public final class ByteReader {
         }
         return nil
     }
+}
+
+extension ReadError {
+    /// The source has fewer bytes than its size says.
+    fileprivate static let endedEarly = ReadError.unreadable("it got shorter while it was read")
 }
 
 /// A part of a source that is in memory.

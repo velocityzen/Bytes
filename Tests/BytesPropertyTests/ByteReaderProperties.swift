@@ -65,20 +65,24 @@ struct ByteReaderProperties {
     @Test(.hegel(testCases: 2_000))
     func readsGiveTheirBytesOrTheReason() throws {
         try property(
-            reaching: ["read", "read up to the end", "outside", "overflows", "over the limit"]
+            reaching: [
+                "read", "read up to the end", "scanned", "outside", "overflows", "over the limit",
+            ]
         ) { tc in
             let contents = try tc.draw(Self.contents, named: "contents")
             let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
             let limit = try tc.draw(Self.limits, named: "limit")
             let reads = try tc.draw(Self.reads(size: contents.count), named: "reads")
+            let isScan = try tc.draw(.bool(), named: "is scan")
 
             let reader = ByteReader(
                 (Data(count: skipped) + Data(contents)).dropFirst(skipped), limit: limit)
             #expect(reader.size == contents.count)
             var left = limit
             for read in reads {
-                let result = reader.read(at: read.offset, count: read.count)
-                let cost = read.count < Self.least ? Self.least : read.count
+                let result = reader.read(at: read.offset, count: read.count, isScan: isScan)
+                let full = isScan ? read.count / 32 : read.count
+                let cost = full < Self.least ? Self.least : full
                 if !Self.isInside(read, size: contents.count) {
                     #expect(result == .failure(.damaged))
                     try tc.event("outside")
@@ -93,6 +97,7 @@ struct ByteReaderProperties {
                     #expect(result.map(Array.init) == .success(Array(contents[read.offset..<end])))
                     left -= cost
                     try tc.event("read")
+                    if isScan, read.count > cost { try tc.event("scanned") }
                     if read.count > 0, end == contents.count {
                         try tc.event("read up to the end")
                     }

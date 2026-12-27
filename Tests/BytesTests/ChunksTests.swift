@@ -27,6 +27,23 @@ struct ChunksTests {
         #expect(try chunks.map { try $0.content.readAll().get() } == [Data([7]), Data([1, 2, 3])])
     }
 
+    @Test("The sound of a recording that was interrupted is there, although its length is zero")
+    func noLength() throws {
+        let start = Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WAVE".utf8)
+        let data = Array("data".utf8) + [0, 0, 0, 0]
+        let chunks = { (bytes: [UInt8]) in
+            try section(start + data + bytes).form().flatMap { $0.chunks(.riff) }.get()
+        }
+        let sound = try chunks([1, 200, 3, 4, 5])
+        #expect(sound.map(\.name) == ["data"])
+        #expect(try sound.map { try $0.content.readAll().get() } == [Data([1, 200, 3, 4, 5])])
+
+        // The name of a chunk follows, so the sound is really empty
+        let empty = try chunks(Array("LIST".utf8) + [2, 0, 0, 0, 7, 8])
+        #expect(empty.map(\.name) == ["data", "LIST"])
+        #expect(empty.map(\.content.size) == [0, 2])
+    }
+
     @Test("A box shorter than its own header is damage", arguments: 2...7)
     func tooShort(length: UInt8) {
         let file = section([0, 0, 0, length] + Array("moov".utf8))
@@ -74,6 +91,15 @@ struct ChunksTests {
     func tooManyChunks() {
         #expect(throws: ReadError.readLimitExceeded) {
             try pixels(chunkSize: 0, count: 10_000_000).chunk("eXIf", .png).get()
+        }
+    }
+
+    @Test("Pieces that are larger together than any file are damage")
+    func hugePieces() throws {
+        let file = ByteSection(ByteReader(size: .max / 2) { buffer, _ in .success(buffer.count) })
+        #expect(try ByteSection.joined([file, file]).get().size == .max - 1)
+        #expect(throws: ReadError.damaged) {
+            try ByteSection.joined([file, file, file]).get()
         }
     }
 }

@@ -22,6 +22,8 @@ public final class ByteReader {
     ///
     /// Use this value to choose a limit for a parser that reads many short parts.
     public static let minimumCost = 64
+    /// How much less a byte costs if the parser only looks at it and does not keep it.
+    public static let scanDiscount = 32
 
     /// The size of the file, in bytes.
     public let size: Int
@@ -61,10 +63,16 @@ public final class ByteReader {
     ///     for a source whose parts come from readers with limits of their own.
     ///   - windowSize: The number of bytes to read ahead. The default is zero, for a source
     ///     where each byte has a cost.
-    ///   - owner: The reader that pays for the reads, in place of the limit.
     ///   - fill: Fills a buffer from an offset and returns the number of bytes it read.
-    init(
-        size: Int, limit: Int = .max, windowSize: Int = 0, owner: ByteReader? = nil,
+    public convenience init(
+        size: Int, limit: Int = .max, windowSize: Int = 0,
+        fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, ReadError>
+    ) {
+        self.init(size: size, limit: limit, windowSize: windowSize, owner: nil, fill: fill)
+    }
+
+    private init(
+        size: Int, limit: Int, windowSize: Int, owner: ByteReader?,
         fill: @escaping (UnsafeMutableRawBufferPointer, Int) -> Result<Int, ReadError>
     ) {
         self.size = size
@@ -80,7 +88,9 @@ public final class ByteReader {
     }
 
     private convenience init(_ data: Data, limit: Int, owner: ByteReader?) {
-        self.init(size: data.count, limit: limit, owner: owner) { _, _ in .success(0) }
+        self.init(size: data.count, limit: limit, windowSize: 0, owner: owner) { _, _ in
+            .success(0)
+        }
         windows[0] = Window(data)
     }
 
@@ -106,10 +116,17 @@ public final class ByteReader {
 
     /// Reads exactly `count` bytes, starting at `offset`.
     ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte.
+    ///   - count: The number of bytes.
+    ///   - isScan: If this is `true`, the read costs less, because the parser goes through the
+    ///     bytes once and does not keep them.
     /// - Returns: The bytes, or a failure if the range is not inside the file, the cost is over
     ///   the limit, or the file cannot be read.
-    public func read(at offset: Int, count: Int) -> Result<Data, ReadError> {
-        if let error = charge(at: offset, count: count) {
+    public func read(
+        at offset: Int, count: Int, isScan: Bool = false
+    ) -> Result<Data, ReadError> {
+        if let error = charge(at: offset, count: count, isScan: isScan) {
             return .failure(error)
         }
         let isNear = (-windowSize...windowSize).contains(offset - lastEnd)
@@ -148,7 +165,7 @@ public final class ByteReader {
     func withBytes<Value>(
         at offset: Int, count: Int, buffer: inout Data, _ body: (UnsafeRawBufferPointer) -> Value
     ) -> Result<Value, ReadError> {
-        if let error = charge(at: offset, count: count) {
+        if let error = charge(at: offset, count: count, isScan: false) {
             return .failure(error)
         }
         lastEnd = offset + count
@@ -170,12 +187,13 @@ public final class ByteReader {
     /// Takes the cost of a read from the budget.
     ///
     /// - Returns: The reason why the read is not permitted, or `nil`.
-    private func charge(at offset: Int, count: Int) -> ReadError? {
+    private func charge(at offset: Int, count: Int, isScan: Bool) -> ReadError? {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .damaged
         }
-        return pay(max(count, Self.minimumCost)) ? nil : .readLimitExceeded
+        let cost = max(isScan ? count / Self.scanDiscount : count, Self.minimumCost)
+        return pay(cost) ? nil : .readLimitExceeded
     }
 
     /// Takes a cost from the budget. Returns `false`, and takes nothing, if too little is left.

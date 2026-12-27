@@ -13,7 +13,7 @@ Add the package to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/velocityzen/Bytes", from: "0.2.0")
+    .package(url: "https://github.com/velocityzen/Bytes", from: "0.3.0")
 ]
 ```
 
@@ -49,9 +49,10 @@ func width(ofPNG path: String) -> Result<UInt32?, ReadError> {
 | --- | --- |
 | `ByteSection.chunks(_:from:until:)` | lists the chunks of ISO media (MP4, HEIC), RIFF, IFF and PNG files, and reads only their headers |
 | `ByteSection.firstOffset(of:)`, `lastOffset(of:)` | search for a byte pattern in windows of a fixed size, so a large file takes no more memory than a small one |
-| `ByteSection.loaded(_:)` | reads a small part with many values into memory, under the same limit |
+| `ByteSection.loaded()` | reads a small part with many values into memory, under the same limit |
+| `ByteSection.scan(at:upTo:)` | reads bytes that the parser does not keep, at a lower cost |
 | `ByteSection.limited(to:)` | gives a step a read limit of its own |
-| `ByteSection.init(joining:)` | reads pieces of a file as one section |
+| `ByteSection.joined(_:)` | reads pieces of a file as one section |
 | `Data.integer(_:at:_:)`, `Data.text(_:)` | decode integers and text, and return `nil` if the bytes are not valid |
 | `unfold(from:until:_:)` | collects values, where each value says where the next one is |
 

@@ -36,7 +36,7 @@ struct ByteSectionProperties {
         /// The result of a read, which takes its cost from the budget if it succeeds.
         mutating func expect(
             _ read: Read, in place: Place, scan: Bool = false, _ tc: TestCase
-        ) throws -> Result<[UInt8], ReadError> {
+        ) throws -> Result<[UInt8], ByteReaderError> {
             guard ByteReaderProperties.isInside(read, size: place.bytes.count) else {
                 try tc.event(read.offset < -place.bytes.count ? "far before the start" : "outside")
                 return .failure(.damaged)

@@ -21,10 +21,10 @@ extension ByteReader {
     ///
     /// Each call opens the file again and starts with the full read limit. If the path is a
     /// symbolic link, the bracket opens the file that the link points to. A folder, a named pipe or
-    /// a device fails with ``ReadError/unreadable(_:code:)``.
+    /// a device fails with ``ByteReaderError/unreadable(_:code:)``.
     ///
     /// - Important: Do not use the reader or its sections after your closure returns, because the
-    ///   file is then closed. Each read fails with ``ReadError/unreadable(_:code:)``.
+    ///   file is then closed. Each read fails with ``ByteReaderError/unreadable(_:code:)``.
     ///
     /// - Parameters:
     ///   - path: The path of the file.
@@ -33,7 +33,7 @@ extension ByteReader {
     ///   closure, or a failure if the file cannot be opened.
     public static func file(
         at path: String, limit: Int = defaultLimit
-    ) -> Bracket<ByteReader, ReadError> {
+    ) -> Bracket<ByteReader, ByteReaderError> {
         Bracket(
             acquire: {
                 openFile(at: path).flatMap { descriptor in
@@ -60,7 +60,7 @@ extension ByteReader {
     /// Returns a bracket that opens the file of a URL, and closes it when your closure returns.
     ///
     /// This is the same as ``file(at:limit:)-(String,_)`` with the path of the URL. A URL that is
-    /// not for a file, such as a web address, fails with ``ReadError/unreadable(_:code:)``.
+    /// not for a file, such as a web address, fails with ``ByteReaderError/unreadable(_:code:)``.
     ///
     /// - Parameters:
     ///   - url: The URL of the file.
@@ -69,7 +69,7 @@ extension ByteReader {
     ///   closure, or a failure if the file cannot be opened.
     public static func file(
         at url: URL, limit: Int = defaultLimit
-    ) -> Bracket<ByteReader, ReadError> {
+    ) -> Bracket<ByteReader, ByteReaderError> {
         // The path of a web address can also be the path of a file on this computer
         guard url.isFileURL else {
             return Bracket(
@@ -87,11 +87,11 @@ extension ByteReader {
     /// - Parameters:
     ///   - descriptor: The descriptor of a file that is open for reading.
     ///   - limit: The total cost of the reads that the reader permits, in bytes.
-    /// - Returns: A reader, or ``ReadError/unreadable(_:code:)`` if the descriptor does not belong to an
-    ///   open file. A folder, a pipe or a device is not a file.
+    /// - Returns: A reader, or ``ByteReaderError/unreadable(_:code:)`` if the descriptor does not
+    ///   belong to an open file. A folder, a pipe or a device is not a file.
     public static func file(
         descriptor: Int32, limit: Int = defaultLimit
-    ) -> Result<ByteReader, ReadError> {
+    ) -> Result<ByteReader, ByteReaderError> {
         var info = stat()
         guard unsafe fstat(descriptor, &info) == 0 else {
             return .failure(unreadable(errno))
@@ -112,7 +112,7 @@ extension ByteReader {
     }
 
     /// Opens a file for reading and returns its descriptor.
-    private static func openFile(at path: String) -> Result<Int32, ReadError> {
+    private static func openFile(at path: String) -> Result<Int32, ByteReaderError> {
         // For the system the path ends at the first NUL, so it would open a different file
         guard path.utf8.firstIndex(of: 0) == nil else {
             return .failure(.unreadable("its path contains a NUL character"))
@@ -126,7 +126,7 @@ extension ByteReader {
     /// ends.
     private static func read(
         from descriptor: Int32, at offset: Int, into bytes: inout OutputSpan<UInt8>
-    ) -> Result<Void, ReadError> {
+    ) -> Result<Void, ByteReaderError> {
         unsafe bytes.withUnsafeMutableBufferPointer { buffer, filled in
             while filled < buffer.count {
                 let free = unsafe UnsafeMutableBufferPointer(rebasing: buffer[filled...])
@@ -145,7 +145,7 @@ extension ByteReader {
     }
 
     /// Returns an error that describes a system error code in words.
-    private static func unreadable(_ number: Int32) -> ReadError {
+    private static func unreadable(_ number: Int32) -> ByteReaderError {
         let code = POSIXErrorCode(rawValue: number)
         return switch code {
             case .ENOENT: .unreadable("no such file or directory", code: code)

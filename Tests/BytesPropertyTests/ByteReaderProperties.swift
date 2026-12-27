@@ -122,7 +122,7 @@ struct ByteReaderProperties {
 
             let memory = ByteReader(contents, limit: limit)
             let expected = reads.map { memory.read(at: $0.offset, count: $0.count) }
-            var results: [Result<[UInt8], ReadError>] = []
+            var results: [Result<[UInt8], ByteReaderError>] = []
             try withTemporaryDirectory { directory in
                 let file = directory.appending(path: "contents")
                 try Data(contents).write(to: file)

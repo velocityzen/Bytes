@@ -50,7 +50,7 @@ struct ChunksTests {
     func hugePieces() throws {
         let file = ByteSection(ByteReader(size: .max / 2) { _, _ in .success(()) })
         #expect(try ByteSection.joined([file, file]).get().size == .max - 1)
-        #expect(throws: ReadError.damaged) {
+        #expect(throws: ByteReaderError.damaged) {
             try ByteSection.joined([file, file, file]).get()
         }
     }

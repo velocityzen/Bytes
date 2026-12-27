@@ -32,7 +32,7 @@ struct ByteReaderTests {
 
     @Test("A descriptor that is no open file fails")
     func badDescriptors() throws {
-        let error = { (descriptor: Int32) -> ReadError? in
+        let error = { (descriptor: Int32) -> ByteReaderError? in
             switch ByteReader.file(descriptor: descriptor) {
                 case .success: nil
                 case .failure(let error): error
@@ -191,7 +191,7 @@ struct ByteReaderTests {
             // The system gives the number of the closed file to the next one
             let second = try FileHandle(forReadingFrom: path("second"))
             defer { try? second.close() }
-            let closed = ReadError.unreadable("the file is closed")
+            let closed = ByteReaderError.unreadable("the file is closed")
             for section in kept {
                 #expect(section.read(at: 0, count: 4) == .failure(closed))
                 #expect(section.read(at: 5_000, count: 100) == .failure(closed))
@@ -277,7 +277,7 @@ struct ByteReaderTests {
 
     @Test("The error of a source is the error of each kind of read")
     func failingSource() {
-        let error = ReadError.unreadable("the network is down")
+        let error = ByteReaderError.unreadable("the network is down")
         let reader = ByteReader(size: .max, windowSize: 100) { bytes, _ in
             // The bytes before the error do not count
             bytes.append(repeating: 1, count: bytes.freeCapacity)
@@ -294,7 +294,7 @@ struct ByteReaderTests {
 
     @Test("A source that ends too early gives the bytes that it has")
     func shortSource() {
-        let ended = ReadError.unreadable("it got shorter while it was read")
+        let ended = ByteReaderError.unreadable("it got shorter while it was read")
         let reader = ByteReader(size: 1_000, windowSize: 100) { bytes, offset in
             while !bytes.isFull, offset + bytes.count < 50 {
                 bytes.append(UInt8(offset + bytes.count))

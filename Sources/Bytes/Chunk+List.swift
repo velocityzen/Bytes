@@ -15,7 +15,7 @@ extension [Chunk] {
     ///
     /// - Parameter type: The type of the list, such as `INFO`.
     /// - Returns: The chunks in the list, or `nil` if there is no list of this type.
-    public func list(ofType type: ChunkName) -> Result<[Chunk]?, ReadError> {
+    public func list(ofType type: ChunkName) -> Result<[Chunk]?, ByteReaderError> {
         filter { $0.name == "LIST" }
             .firstValue { list in
                 list.content.decode(at: 0, upTo: 4) { $0.name(at: 0) == type ? list : nil }
@@ -32,7 +32,7 @@ extension [Chunk] {
     /// - Parameter name: The name of the chunk, such as `INAM` for a title.
     /// - Returns: The text without white space at both ends, or `nil` if no chunk with the name
     ///   contains text.
-    public func text(of name: ChunkName) -> Result<String?, ReadError> {
+    public func text(of name: ChunkName) -> Result<String?, ByteReaderError> {
         firstValue { chunk in
             chunk.name == name
                 ? chunk.content.decode(at: 0, upTo: chunk.content.size) {

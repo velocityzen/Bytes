@@ -12,9 +12,9 @@ extension ByteSection {
     /// than a read here too.
     ///
     /// - Parameter sections: The pieces, in the order in which they belong together.
-    /// - Returns: The joined section, or ``ReadError/damaged`` if its size is too large for `Int`.
-    ///   This can happen if a hostile file uses one large piece many times.
-    public static func joined(_ sections: [ByteSection]) -> Result<ByteSection, ReadError> {
+    /// - Returns: The joined section, or ``ByteReaderError/damaged`` if its size is too large for
+    ///   `Int`. This can happen if a hostile file uses one large piece many times.
+    public static func joined(_ sections: [ByteSection]) -> Result<ByteSection, ByteReaderError> {
         Result.fromOptional(JoinedSections(sections), error: .damaged).map { pieces in
             ByteSection(
                 ByteReader(
@@ -54,7 +54,7 @@ private struct JoinedSections {
     /// Appends the bytes at an offset until the span is full, from as many pieces as necessary.
     func append(
         to bytes: inout OutputSpan<UInt8>, at offset: Int, isScan: Bool
-    ) -> Result<Void, ReadError> {
+    ) -> Result<Void, ByteReaderError> {
         var index = self.index(at: offset)
         while !bytes.isFull {
             let start = offset + bytes.count - starts[index]

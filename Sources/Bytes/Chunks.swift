@@ -64,13 +64,13 @@ extension ByteSection {
     ///   - offset: The offset of the first chunk.
     ///   - isLast: A closure that returns `true` for the last chunk to list. The result includes
     ///     that chunk. By default the function lists all chunks.
-    /// - Returns: The chunks in the order of the file, or ``ReadError/damaged`` if `offset` is
-    ///   negative or the length of a chunk is not valid. The list is empty if `offset` is after the
-    ///   end of the section.
+    /// - Returns: The chunks in the order of the file, or ``ByteReaderError/damaged`` if `offset`
+    ///   is negative or the length of a chunk is not valid. The list is empty if `offset` is after
+    ///   the end of the section.
     public func chunks(
         layout: ChunkLayout, from offset: Int = 0,
         until isLast: (_ chunk: Chunk) -> Bool = { _ in false }
-    ) -> Result<[Chunk], ReadError> {
+    ) -> Result<[Chunk], ByteReaderError> {
         unfold(from: offset, until: isLast) { offset in
             // If too few bytes are left for a header, they are padding, or the zeros at the end
             // of a QuickTime list
@@ -97,10 +97,10 @@ extension ByteSection {
     ///   - layout: The layout of the chunks.
     ///   - offset: The offset of the first chunk to look at.
     /// - Returns: The content of the chunk, or `nil` if no chunk has the name. The error is
-    ///   ``ReadError/damaged`` if `offset` is negative or the length of a chunk is not valid.
+    ///   ``ByteReaderError/damaged`` if `offset` is negative or the length of a chunk is not valid.
     public func chunk(
         named name: ChunkName, layout: ChunkLayout, from offset: Int = 0
-    ) -> Result<ByteSection?, ReadError> {
+    ) -> Result<ByteSection?, ByteReaderError> {
         // This does not use `chunks`, because it needs no array of the chunks before the match
         var offset = offset
         while offset <= lastChunkOffset {
@@ -129,9 +129,9 @@ extension ByteSection {
     /// header. It also ignores the length in the header, because the length is often wrong. For
     /// example, a program that is interrupted during a recording cannot write the correct length.
     ///
-    /// - Returns: The part after the header, or ``ReadError/damaged`` if the section has fewer than
-    ///   12 bytes.
-    public func form() -> Result<ByteSection, ReadError> {
+    /// - Returns: The part after the header, or ``ByteReaderError/damaged`` if the section has
+    ///   fewer than 12 bytes.
+    public func form() -> Result<ByteSection, ByteReaderError> {
         section(from: 12)
     }
 
@@ -147,7 +147,7 @@ extension ByteSection {
     ///
     /// - Returns: The chunk and the offset of the next one, which is always larger than `offset`.
     private func chunk(_ layout: ChunkLayout, at offset: Int) -> Result<
-        (value: Chunk, next: Int), ReadError
+        (value: Chunk, next: Int), ByteReaderError
     > {
         // Two switches, because the compiler does not specialize a chain of `Result` functions here,
         // and a file can have very many chunks

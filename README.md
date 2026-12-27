@@ -4,8 +4,8 @@ Bytes is a Swift library that reads any part of a file safely, without loading t
 
 A binary format stores the offsets and lengths of its parts in the file itself. Your parser must use those numbers, but a damaged or hostile file can contain any value. Bytes makes sure that such a file gives you an error:
 
-- A read outside the file fails with `ReadError.damaged`. It does not crash.
-- A parser that reads too much fails with `ReadError.readLimitExceeded`. This also stops a parser that a file sends in circles.
+- A read outside the file fails with `ByteReaderError.damaged`. It does not crash.
+- A parser that reads too much fails with `ByteReaderError.readLimitExceeded`. This also stops a parser that a file sends in circles.
 
 ## Installation
 
@@ -41,7 +41,7 @@ This function reads the width of a PNG image. The chunks of a PNG file start aft
 ```swift
 import Bytes
 
-func width(ofPNGAt path: String) -> Result<UInt32?, ReadError> {
+func width(ofPNGAt path: String) -> Result<UInt32?, ByteReaderError> {
     let withFile = ByteReader.file(at: path)
     return withFile { reader in
         ByteSection(reader)

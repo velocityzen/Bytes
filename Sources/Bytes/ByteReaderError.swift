@@ -6,9 +6,9 @@ import Foundation
 /// before the description:
 ///
 /// ```swift
-/// print("\(path): \(error.localizedDescription)")  // photo.png: its content is damaged
+/// print("\(path): \(error)")  // photo.png: its content is damaged
 /// ```
-public enum ReadError: Error, Sendable, Equatable, LocalizedError {
+public enum ByteReaderError: Error, Sendable, Equatable {
     /// The system cannot open or read the file.
     ///
     /// The first value is the reason in words, such as `permission denied`. It is for people, and
@@ -30,13 +30,18 @@ public enum ReadError: Error, Sendable, Equatable, LocalizedError {
     /// The limit stops a parser that a hostile file keeps busy. If a valid file causes this error,
     /// give the reader a higher limit. See ``ByteReader``.
     case readLimitExceeded
+}
 
+extension ByteReaderError: CustomStringConvertible, LocalizedError {
     /// A description of the error that reads well after the path of the file.
-    public var errorDescription: String? {
+    public var description: String {
         switch self {
             case .unreadable(let reason, _): "it could not be read: \(reason)"
             case .damaged: "its content is damaged"
-            case .readLimitExceeded: "it takes too much reading"
+            case .readLimitExceeded: "it needs more reading than the read limit permits"
         }
     }
+
+    /// The same text as ``description``. Foundation uses it for `localizedDescription`.
+    public var errorDescription: String? { description }
 }

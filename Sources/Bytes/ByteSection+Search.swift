@@ -19,12 +19,12 @@ extension ByteSection {
     /// than the number of bytes before the match. If there is no match, the cost is about the size
     /// of the section. For a very long pattern, it can be twice as much.
     ///
-    /// The search fails with ``ReadError/readLimitExceeded`` if it goes over the read limit. To
-    /// search a large section, use ``limited(to:)`` to give the search a limit of its own.
+    /// The search fails with ``ByteReaderError/readLimitExceeded`` if it goes over the read limit.
+    /// To search a large section, use ``limited(to:)`` to give the search a limit of its own.
     ///
     /// - Parameter pattern: The bytes to find. An empty pattern occurs at offset zero.
     /// - Returns: The offset of the first byte of the match, or `nil` if there is no match.
-    public func firstOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ReadError> {
+    public func firstOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ByteReaderError> {
         firstOffset(of: Array(pattern), window: searchWindow)
     }
 
@@ -35,14 +35,14 @@ extension ByteSection {
     ///
     /// - Parameter pattern: The bytes to find. An empty pattern occurs at the end of the section.
     /// - Returns: The offset of the first byte of the match, or `nil` if there is no match.
-    public func lastOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ReadError> {
+    public func lastOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ByteReaderError> {
         lastOffset(of: Array(pattern), window: searchWindow)
     }
 
     // Two windows share the bytes in which a match can start in one and end in the other. More than
     // half of each window is new, so a search reads each byte at most twice.
 
-    func firstOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ReadError> {
+    func firstOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ByteReaderError> {
         var window = max(window, 2 * pattern.count)
         var start = 0
         while size - start >= pattern.count {
@@ -57,7 +57,7 @@ extension ByteSection {
         return .success(nil)
     }
 
-    func lastOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ReadError> {
+    func lastOffset(of pattern: [UInt8], window: Int) -> Result<Int?, ByteReaderError> {
         var window = max(window, 2 * pattern.count)
         var end = size
         while end >= pattern.count {

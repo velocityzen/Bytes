@@ -3,8 +3,9 @@ import Foundation
 /// A part of a file that has its own offsets and its own bounds.
 ///
 /// A section can be a whole file, one chunk of it, or several pieces that you join. Offsets count
-/// from the start of the section. A read outside the section fails with ``ReadError/damaged``, so
-/// the code that parses one chunk cannot read the bytes of the next one.
+/// from the start of the section. A read outside the section fails with
+/// ``ByteReaderError/damaged``, so the code that parses one chunk cannot read the bytes of the next
+/// one.
 ///
 /// This example reads the width of a PNG image, which is the first integer in its `IHDR` chunk:
 ///
@@ -44,9 +45,9 @@ public struct ByteSection {
     /// - Parameters:
     ///   - offset: The offset of the first byte in the section.
     ///   - count: The number of bytes to read.
-    /// - Returns: The bytes, or ``ReadError/damaged`` if a part of the range is outside the
+    /// - Returns: The bytes, or ``ByteReaderError/damaged`` if a part of the range is outside the
     ///   section.
-    public func read(at offset: Int, count: Int) -> Result<[UInt8], ReadError> {
+    public func read(at offset: Int, count: Int) -> Result<[UInt8], ByteReaderError> {
         view(at: offset, count: count).map(\.array)
     }
 
@@ -55,9 +56,9 @@ public struct ByteSection {
     /// - Parameters:
     ///   - offset: The offset of the first byte in the section.
     ///   - count: The largest number of bytes to read.
-    /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
-    ///   fewer than `count` bytes if the section ends first.
-    public func read(at offset: Int, upTo count: Int) -> Result<[UInt8], ReadError> {
+    /// - Returns: The bytes, or ``ByteReaderError/damaged`` if `offset` is outside the section.
+    ///   There are fewer than `count` bytes if the section ends first.
+    public func read(at offset: Int, upTo count: Int) -> Result<[UInt8], ByteReaderError> {
         view(at: offset, upTo: count).map(\.array)
     }
 
@@ -69,13 +70,15 @@ public struct ByteSection {
     @usableFromInline
     func view(
         at offset: Int, upTo count: Int, isScan: Bool = false
-    ) -> Result<BytesView, ReadError> {
+    ) -> Result<BytesView, ByteReaderError> {
         view(at: offset, count: min(count, self.count(from: offset)), isScan: isScan)
     }
 
     /// Reads exactly `count` bytes for code in this library that does not pass them on.
     @usableFromInline
-    func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<BytesView, ReadError> {
+    func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<
+        BytesView, ByteReaderError
+    > {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, count <= size - offset else {
             return .failure(.damaged)
@@ -91,9 +94,9 @@ public struct ByteSection {
     /// - Parameters:
     ///   - offset: The offset of the first byte in the section.
     ///   - count: The largest number of bytes to read.
-    /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
-    ///   fewer than `count` bytes if the section ends first.
-    public func scan(at offset: Int, upTo count: Int) -> Result<[UInt8], ReadError> {
+    /// - Returns: The bytes, or ``ByteReaderError/damaged`` if `offset` is outside the section.
+    ///   There are fewer than `count` bytes if the section ends first.
+    public func scan(at offset: Int, upTo count: Int) -> Result<[UInt8], ByteReaderError> {
         view(at: offset, upTo: count, isScan: true).map(\.array)
     }
 
@@ -115,12 +118,12 @@ public struct ByteSection {
     ///   - count: The largest number of bytes to read.
     ///   - body: A closure that makes a value from the bytes. It gets fewer than `count` bytes if
     ///     the section ends first.
-    /// - Returns: The value that the closure returns, or ``ReadError/damaged`` if `offset` is
+    /// - Returns: The value that the closure returns, or ``ByteReaderError/damaged`` if `offset` is
     ///   outside the section.
     @inlinable
     public func decode<Value>(
         at offset: Int, upTo count: Int, _ body: (_ bytes: RawSpan) -> Value
-    ) -> Result<Value, ReadError> {
+    ) -> Result<Value, ByteReaderError> {
         switch view(at: offset, upTo: count) {
             case .success(let view): .success(view.withSpan(body))
             case .failure(let error): .failure(error)
@@ -131,7 +134,7 @@ public struct ByteSection {
     ///
     /// The cost of the read depends on the size of the section, so a large section can go over the
     /// read limit.
-    public func readAll() -> Result<[UInt8], ReadError> {
+    public func readAll() -> Result<[UInt8], ByteReaderError> {
         read(at: 0, count: size)
     }
 
@@ -141,7 +144,7 @@ public struct ByteSection {
     /// file, so they are faster. They still count against the read limit of this section.
     ///
     /// - Returns: A section with the same bytes, or a failure if they cannot be read.
-    public func loaded() -> Result<ByteSection, ReadError> {
+    public func loaded() -> Result<ByteSection, ByteReaderError> {
         readAll().map { ByteSection(reader.reader(of: $0)) }
     }
 
@@ -158,11 +161,12 @@ public struct ByteSection {
     ///   - type: The type of the integer, which also sets the number of bytes to read.
     ///   - offset: The offset of the first byte in the section.
     ///   - order: The order of the bytes. In `.bigEndian`, the most significant byte comes first.
-    /// - Returns: The integer, or ``ReadError/damaged`` if a part of it is outside the section.
+    /// - Returns: The integer, or ``ByteReaderError/damaged`` if a part of it is outside the
+    ///   section.
     @inlinable
     public func integer<Value: FixedWidthInteger & ConvertibleFromBytes>(
         _ type: Value.Type, at offset: Int, order: ByteOrder
-    ) -> Result<Value, ReadError> {
+    ) -> Result<Value, ByteReaderError> {
         // A switch, because the compiler does not specialize `flatMap` here
         switch view(at: offset, count: Value.bitWidth / 8) {
             case .success(let view):
@@ -178,8 +182,8 @@ public struct ByteSection {
     /// - Parameters:
     ///   - offset: The offset of the first byte of the part.
     ///   - count: The number of bytes in the part.
-    /// - Returns: The part, or ``ReadError/damaged`` if some of it is outside this section.
-    public func section(at offset: Int, count: Int) -> Result<ByteSection, ReadError> {
+    /// - Returns: The part, or ``ByteReaderError/damaged`` if some of it is outside this section.
+    public func section(at offset: Int, count: Int) -> Result<ByteSection, ByteReaderError> {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, count <= size - offset else {
             return .failure(.damaged)
@@ -192,9 +196,9 @@ public struct ByteSection {
     /// This function reads nothing from the file, so it has no cost.
     ///
     /// - Parameter offset: The offset of the first byte of the part.
-    /// - Returns: The part, or ``ReadError/damaged`` if `offset` is outside this section. The part
-    ///   is empty if `offset` is the end of the section.
-    public func section(from offset: Int) -> Result<ByteSection, ReadError> {
+    /// - Returns: The part, or ``ByteReaderError/damaged`` if `offset` is outside this section. The
+    ///   part is empty if `offset` is the end of the section.
+    public func section(from offset: Int) -> Result<ByteSection, ByteReaderError> {
         section(at: offset, count: count(from: offset))
     }
 

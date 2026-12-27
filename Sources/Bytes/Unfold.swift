@@ -5,7 +5,7 @@
 /// before each name contains its length:
 ///
 /// ```swift
-/// let names = unfold(from: 0) { offset -> Result<(value: [UInt8], next: Int)?, ReadError> in
+/// let names = unfold(from: 0) { offset -> Result<(value: [UInt8], next: Int)?, ByteReaderError> in
 ///     guard offset < section.size else {
 ///         return .success(nil)
 ///     }
@@ -18,7 +18,7 @@
 /// ```
 ///
 /// A damaged list can lead back to its own start and never end. If each step reads from a
-/// ``ByteReader``, the read limit stops it with ``ReadError/readLimitExceeded``.
+/// ``ByteReader``, the read limit stops it with ``ByteReaderError/readLimitExceeded``.
 ///
 /// - Parameters:
 ///   - start: The state for the first step, such as the offset of the first value.

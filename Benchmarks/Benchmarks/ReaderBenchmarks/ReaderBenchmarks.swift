@@ -46,7 +46,7 @@ private func benchmarkMemory(
 
 /// Opens a file, and passes a section with the whole file to a closure.
 private func withSection<Value>(
-    _ url: URL, _ body: (ByteSection) -> Result<Value, ReadError>
+    _ url: URL, _ body: (ByteSection) -> Result<Value, ByteReaderError>
 ) throws -> Value {
     let withFile = ByteReader.file(at: url.path(percentEncoded: false))
     return try withFile { body(ByteSection($0)) }.get()

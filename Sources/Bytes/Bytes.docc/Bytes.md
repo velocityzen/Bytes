@@ -8,8 +8,8 @@ Use Bytes to write a parser for a binary format, such as an image, a sound or a 
 
 A binary format stores the offsets and lengths of its parts in the file itself. Your parser must use those numbers, but a damaged or hostile file can contain any value. Bytes makes sure that such a file gives you an error:
 
-- A read outside the file fails with ``ReadError/damaged``. It does not crash.
-- A parser that reads too much fails with ``ReadError/readLimitExceeded``. This also stops a parser that a file sends in circles.
+- A read outside the file fails with ``ByteReaderError/damaged``. It does not crash.
+- A parser that reads too much fails with ``ByteReaderError/readLimitExceeded``. This also stops a parser that a file sends in circles.
 
 ### Read a value from a file
 
@@ -28,7 +28,7 @@ let width = withFile { reader in
 }
 ```
 
-The file is open only while the closure runs. The type of `width` is `Result<UInt32?, ReadError>`. The value is `nil` if the file has no `IHDR` chunk.
+The file is open only while the closure runs. The type of `width` is `Result<UInt32?, ByteReaderError>`. The value is `nil` if the file has no `IHDR` chunk.
 
 ### Combine several steps
 
@@ -44,7 +44,7 @@ Each function that reads returns a `Result`, so you can join steps into one chai
 
 - ``ByteReader``
 - ``ByteSection``
-- ``ReadError``
+- ``ByteReaderError``
 
 ### Reading chunks
 

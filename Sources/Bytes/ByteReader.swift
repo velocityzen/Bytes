@@ -6,9 +6,9 @@ import Foundation
 /// use those numbers, but a damaged or hostile file can contain any value. A byte reader protects
 /// your parser in two ways:
 ///
-/// - A read outside the file fails with ``ReadError/damaged``. It does not crash.
+/// - A read outside the file fails with ``ByteReaderError/damaged``. It does not crash.
 /// - Each read has a cost, and the total cost has a limit. A read that goes over the limit fails
-///   with ``ReadError/readLimitExceeded``.
+///   with ``ByteReaderError/readLimitExceeded``.
 ///
 /// To read a file, use ``file(at:limit:)-(String,_)``. It opens the file, runs your closure and
 /// closes the file again:
@@ -104,7 +104,7 @@ public final class ByteReader {
     /// Only a joined section uses `isScan`, because its pieces have the limits that count.
     typealias Fill =
         (_ bytes: inout OutputSpan<UInt8>, _ offset: Int, _ isScan: Bool) -> Result<
-            Void, ReadError
+            Void, ByteReaderError
         >
     /// Gets bytes from the source.
     private let fill: Fill
@@ -134,7 +134,7 @@ public final class ByteReader {
     /// The reader calls `fill` only for bytes that are inside the source, and the closure must
     /// append bytes until the span is full. If the source ends too early, append only the bytes that
     /// it has. A read that needs more bytes than that fails with
-    /// ``ReadError/unreadable(_:code:)``.
+    /// ``ByteReaderError/unreadable(_:code:)``.
     ///
     /// - Parameters:
     ///   - size: The number of bytes in the source. A negative number counts as zero.
@@ -148,7 +148,9 @@ public final class ByteReader {
     public convenience init(
         size: Int, limit: Int = .max, windowSize: Int = 0,
         fill:
-            @escaping (_ bytes: inout OutputSpan<UInt8>, _ offset: Int) -> Result<Void, ReadError>
+            @escaping (_ bytes: inout OutputSpan<UInt8>, _ offset: Int) -> Result<
+                Void, ByteReaderError
+            >
     ) {
         self.init(
             size: size, limit: limit, windowSize: windowSize,
@@ -224,10 +226,11 @@ public final class ByteReader {
     /// - Parameters:
     ///   - offset: The offset of the first byte in the file.
     ///   - count: The number of bytes to read.
-    /// - Returns: The bytes, or a failure. The error is ``ReadError/damaged`` if a part of the range
-    ///   is outside the file, and ``ReadError/readLimitExceeded`` if the read goes over the limit.
-    ///   It is ``ReadError/unreadable(_:code:)`` if the system cannot read the file.
-    public func read(at offset: Int, count: Int) -> Result<[UInt8], ReadError> {
+    /// - Returns: The bytes, or a failure. The error is ``ByteReaderError/damaged`` if a part of
+    ///   the range is outside the file, and ``ByteReaderError/readLimitExceeded`` if the read goes
+    ///   over the limit. It is ``ByteReaderError/unreadable(_:code:)`` if the system cannot read
+    ///   the file.
+    public func read(at offset: Int, count: Int) -> Result<[UInt8], ByteReaderError> {
         view(at: offset, count: count).map(\.array)
     }
 
@@ -244,7 +247,7 @@ public final class ByteReader {
     ///   - offset: The offset of the first byte in the file.
     ///   - count: The number of bytes to read.
     /// - Returns: The bytes, or a failure for the same reasons as ``read(at:count:)``.
-    public func scan(at offset: Int, count: Int) -> Result<[UInt8], ReadError> {
+    public func scan(at offset: Int, count: Int) -> Result<[UInt8], ByteReaderError> {
         view(at: offset, count: count, isScan: true).map(\.array)
     }
 
@@ -253,7 +256,9 @@ public final class ByteReader {
     /// This does not copy bytes that are in memory.
     ///
     /// - Parameter isScan: A Boolean value that is `true` for a read that costs as much as a scan.
-    func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<BytesView, ReadError> {
+    func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<
+        BytesView, ByteReaderError
+    > {
         // The system gives the descriptor of a closed file to the next file that opens, so a read
         // can give bytes of the wrong file. A part in memory does not need the file.
         if !isPart, parent?.isClosed ?? isClosed {
@@ -283,7 +288,7 @@ public final class ByteReader {
         while bytes.count < space {
             let start = bytes.count
             let step = min(max(start, Self.firstStep), space - start)
-            var result: Result<Void, ReadError> = .success(())
+            var result: Result<Void, ByteReaderError> = .success(())
             bytes.append(addingCapacity: step) { result = fill(&$0, offset + start, isScan) }
             if case .failure(let error) = result {
                 return .failure(error)

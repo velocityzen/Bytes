@@ -5,7 +5,7 @@ import Testing
 /// The helpers that go through a file step by step
 @Suite("Steps")
 struct StepsTests {
-    private typealias Step = Result<(value: Int, next: Int)?, ReadError>
+    private typealias Step = Result<(value: Int, next: Int)?, ByteReaderError>
 
     @Test("Values are read until there is no next one")
     func unfolding() {
@@ -36,7 +36,7 @@ struct StepsTests {
 
     @Test("The first value that is found ends the search, before a failure after it")
     func firstValue() {
-        let read = { (number: Int) -> Result<String?, ReadError> in
+        let read = { (number: Int) -> Result<String?, ByteReaderError> in
             number > 2 ? .failure(.damaged) : .success(number == 2 ? "two" : nil)
         }
         #expect([1, 2, 3].firstValue(read) == .success("two"))
@@ -46,8 +46,8 @@ struct StepsTests {
 
     @Test("A step after nothing is left out")
     func found() {
-        let nothing = Result<Int?, ReadError>.success(nil)
-        let one = Result<Int?, ReadError>.success(1)
+        let nothing = Result<Int?, ByteReaderError>.success(nil)
+        let one = Result<Int?, ByteReaderError>.success(1)
         #expect(nothing.mapFound { _ in Result<Int, _>.failure(.damaged) } == .success(nil))
         #expect(one.mapFound { .success($0 + 1) } == .success(2))
         #expect(one.flatMapFound { _ in Result<Int?, _>.success(nil) } == .success(nil))

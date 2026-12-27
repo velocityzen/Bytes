@@ -1,4 +1,4 @@
-# ``BytesReader``
+# ``Bytes``
 
 Read any part of a file safely, without loading the whole file.
 

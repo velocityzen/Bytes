@@ -2,7 +2,7 @@ import Foundation
 import TemporaryFiles
 import Testing
 
-@testable import BytesReader
+@testable import Bytes
 
 /// The name of the limit on open files. Its type is not the same on all systems.
 #if os(Linux)

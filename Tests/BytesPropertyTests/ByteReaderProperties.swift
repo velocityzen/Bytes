@@ -6,7 +6,7 @@ import HegelTesting
 import TemporaryFiles
 import Testing
 
-@testable import BytesReader
+@testable import Bytes
 
 /// The reader against an array of the same bytes and a budget kept beside it
 @Suite("Byte reader properties", .hegel)

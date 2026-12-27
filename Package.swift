@@ -8,12 +8,12 @@ let settings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "BytesReader",
+    name: "Bytes",
     platforms: [
         .macOS(.v27), .iOS(.v27), .tvOS(.v27), .watchOS(.v27), .visionOS(.v27),
     ],
     products: [
-        .library(name: "BytesReader", targets: ["BytesReader"])
+        .library(name: "Bytes", targets: ["Bytes"])
     ],
     dependencies: [
         .package(url: "https://github.com/velocityzen/fp-swift", from: "4.9.0"),
@@ -23,7 +23,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "BytesReader",
+            name: "Bytes",
             dependencies: [
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "FPBracket", package: "fp-swift-bracket"),
@@ -31,8 +31,8 @@ let package = Package(
             swiftSettings: settings
         ),
         .testTarget(
-            name: "BytesReaderTests",
-            dependencies: ["BytesReader", "TemporaryFiles"],
+            name: "BytesTests",
+            dependencies: ["Bytes", "TemporaryFiles"],
             swiftSettings: settings
         ),
         // A folder for the files of a test. No product contains this target.
@@ -44,9 +44,9 @@ let package = Package(
         // The engine of Hegel is available only on macOS and Linux. On the other platforms this
         // target is empty, because each file is behind `#if os(macOS) || os(Linux)`.
         .testTarget(
-            name: "BytesReaderPropertyTests",
+            name: "BytesPropertyTests",
             dependencies: [
-                "BytesReader",
+                "Bytes",
                 "TemporaryFiles",
                 .product(
                     name: "HegelTesting", package: "hegel-swift",

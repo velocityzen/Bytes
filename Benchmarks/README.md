@@ -1,6 +1,6 @@
 # Benchmarks
 
-These benchmarks measure BytesReader. They use [ordo-one/benchmark](https://github.com/ordo-one/benchmark). They are in a package of their own, so BytesReader does not depend on the benchmark package.
+These benchmarks measure Bytes. They use [ordo-one/benchmark](https://github.com/ordo-one/benchmark). They are in a package of their own, so Bytes does not depend on the benchmark package.
 
 Each benchmark records time, instructions, system calls, allocations, and the retains and releases of objects. These values are for one call. The peak memory is the largest memory of the process while the benchmark ran.
 

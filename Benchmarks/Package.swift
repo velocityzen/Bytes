@@ -2,13 +2,13 @@
 
 import PackageDescription
 
-// This is a separate package, so that BytesReader does not depend on the benchmark package. To run the
+// This is a separate package, so that Bytes does not depend on the benchmark package. To run the
 // benchmarks, use `swift package benchmark` in this directory.
 let package = Package(
     name: "bytes-reader-benchmarks",
     platforms: [.macOS(.v27)],
     dependencies: [
-        .package(name: "BytesReader", path: ".."),
+        .package(name: "Bytes", path: ".."),
         .package(
             url: "https://github.com/ordo-one/benchmark",
             .upToNextMajor(from: "1.38.1")
@@ -19,7 +19,7 @@ let package = Package(
         .executableTarget(
             name: "ReaderBenchmarks",
             dependencies: [
-                .product(name: "BytesReader", package: "BytesReader"),
+                .product(name: "Bytes", package: "Bytes"),
                 .product(name: "Benchmark", package: "benchmark"),
             ],
             path: "Benchmarks/ReaderBenchmarks",

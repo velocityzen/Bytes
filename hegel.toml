@@ -1,4 +1,4 @@
-# Hegel settings for the property tests in Tests/BytesReaderPropertyTests.
+# Hegel settings for the property tests in Tests/BytesPropertyTests.
 #
 # On a CI server the shipped `ci` profile is derandomized: every push and pull
 # request sees the same inputs. Select `nightly` for a scheduled or deep run,

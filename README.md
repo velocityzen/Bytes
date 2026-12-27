@@ -1,8 +1,8 @@
-# BytesReader
+# Bytes
 
 A Swift library that reads any part of a file safely, without loading the whole file. Use it to write parsers for binary formats.
 
-A parser takes its offsets and lengths from the file itself. So a damaged or hostile file can ask for any part, or send the parser in circles. BytesReader protects the parser in two ways:
+A parser takes its offsets and lengths from the file itself. So a damaged or hostile file can ask for any part, or send the parser in circles. Bytes protects the parser in two ways:
 
 - A read outside the file fails with `ReadError.damaged`. It does not crash.
 - Each read has a cost, and the total cost has a limit. A read over the limit fails with `ReadError.readLimitExceeded`.
@@ -13,11 +13,11 @@ Add the package to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/velocityzen/BytesReader", from: "0.1.0")
+    .package(url: "https://github.com/velocityzen/Bytes", from: "0.2.0")
 ]
 ```
 
-Then add `BytesReader` to the dependencies of your target. It needs Swift 6.4 or later. It runs on macOS, iOS, tvOS, watchOS and visionOS 27 or later, and on Linux.
+Then add `Bytes` to the dependencies of your target. It needs Swift 6.4 or later. It runs on macOS, iOS, tvOS, watchOS and visionOS 27 or later, and on Linux.
 
 ## Read a file
 
@@ -26,7 +26,7 @@ Then add `BytesReader` to the dependencies of your target. It needs Swift 6.4 or
 This function reads the width of a PNG image:
 
 ```swift
-import BytesReader
+import Bytes
 
 func width(ofPNG path: String) -> Result<UInt32?, ReadError> {
     let withFile = ByteReader.file(at: path)

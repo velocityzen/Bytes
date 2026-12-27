@@ -118,7 +118,7 @@ jobs:
         uses: velocityzen/actions/xcode-test@2c9692c9cc281d73291483a8af2f604a2e28e5f3 # v1.5.0
         with:
           device: ${{ matrix.device-filter }}
-          scheme: BytesReader
+          scheme: Bytes
 
   test-linux:
     name: Run Linux Tests (Swift ${{ matrix.swift }})

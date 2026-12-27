@@ -1,5 +1,5 @@
 import Benchmark
-import BytesReader
+import Bytes
 import Foundation
 
 // These benchmarks measure reads, integers, lists of chunks and searches, in memory and in a file.

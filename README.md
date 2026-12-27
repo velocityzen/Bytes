@@ -1,13 +1,15 @@
 # Bytes
 
-A Swift library that reads any part of a file safely, without loading the whole file. Use it to write parsers for binary formats.
+Bytes is a Swift library that reads any part of a file safely, without loading the whole file. Use it to write a parser for a binary format, such as an image, a sound or a video file.
 
-A parser takes its offsets and lengths from the file itself. So a damaged or hostile file can ask for any part, or send the parser in circles. Bytes protects the parser in two ways:
+A binary format stores the offsets and lengths of its parts in the file itself. Your parser must use those numbers, but a damaged or hostile file can contain any value. Bytes makes sure that such a file gives you an error:
 
 - A read outside the file fails with `ReadError.damaged`. It does not crash.
-- Each read has a cost, and the total cost has a limit. A read over the limit fails with `ReadError.readLimitExceeded`.
+- A parser that reads too much fails with `ReadError.readLimitExceeded`. This also stops a parser that a file sends in circles.
 
 ## Installation
+
+Bytes needs Swift 6.4 or later. It runs on macOS, iOS, tvOS, watchOS and visionOS 27 or later, and on Linux.
 
 Add the package to your `Package.swift`:
 
@@ -17,53 +19,111 @@ dependencies: [
 ]
 ```
 
-Then add `Bytes` to the dependencies of your target. It needs Swift 6.4 or later. It runs on macOS, iOS, tvOS, watchOS and visionOS 27 or later, and on Linux.
+Then add the library to your target:
 
-## Read a file
+```swift
+.target(
+    name: "MyApp",
+    dependencies: [
+        .product(name: "Bytes", package: "Bytes")
+    ]
+)
+```
 
-`ByteReader.file(at:)` returns a `Bracket`, which is a value that opens a file, runs your function and closes the file. `ByteSection` is a part of the file. Its offsets count from its own start, and a read outside of it fails.
+## Read a value from a file
 
-This function reads the width of a PNG image:
+You need two types to read a file. A `ByteReader` opens the file and counts how much you read. A `ByteSection` is a part of the file with its own offsets and its own bounds.
+
+This function reads the width of a PNG image. The chunks of a PNG file start after a signature of 8 bytes, and the width is the first integer in the `IHDR` chunk.
 
 ```swift
 import Bytes
 
-func width(ofPNG path: String) -> Result<UInt32?, ReadError> {
+func width(ofPNGAt path: String) -> Result<UInt32?, ReadError> {
     let withFile = ByteReader.file(at: path)
     return withFile { reader in
         ByteSection(reader)
-            // The chunks start after the signature of 8 bytes
-            .chunk("IHDR", .png, from: 8)
-            .mapFound { header in header.integer(UInt32.self, at: 0, .big) }
+            .chunk(named: "IHDR", layout: .png, from: 8)
+            .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
     }
 }
 ```
 
-`Bracket` comes from [fp-swift-bracket](https://github.com/velocityzen/fp-swift-bracket). If your target enables the compiler feature `MemberImportVisibility`, add that package and `import FPBracket` too.
+The function returns `nil` if the file has no `IHDR` chunk. `mapFound` runs the next step only if the search finds something.
 
-`ByteReader(_:)` reads `Data` in the same way, so a parser does not know where its bytes are. `ByteReader.file(descriptor:)` reads a file that you opened, and leaves its position as it is.
+`ByteReader.file(at:)` returns a `Bracket`. This is a value that you call like a function. It opens the file, runs your closure and closes the file again. Do not use the reader after your closure returns.
 
-## What else it does
+`Bracket` comes from [fp-swift-bracket](https://github.com/velocityzen/fp-swift-bracket). If your target enables the compiler feature `MemberImportVisibility`, add that package to your target and `import FPBracket`.
+
+### Read from another source
+
+A parser that takes a `ByteSection` works the same way with each of these sources:
+
+| Source | How to create a reader |
+| --- | --- |
+| A path | `ByteReader.file(at: path)` |
+| A file that you opened | `ByteReader.file(descriptor: descriptor)` |
+| Bytes in memory | `ByteReader(data)` |
+| Your own source | `ByteReader(size:limit:windowSize:fill:)` |
+
+## Read parts of a section
 
 | Function | What it does |
 | --- | --- |
-| `ByteSection.chunks(_:from:until:)` | lists the chunks of ISO media (MP4, HEIC), RIFF, IFF and PNG files, and reads only their headers |
-| `ByteSection.firstOffset(of:)`, `lastOffset(of:)` | search for a byte pattern in windows of a fixed size, so a large file takes no more memory than a small one |
-| `ByteSection.loaded()` | reads a small part with many values into memory, under the same limit |
-| `ByteSection.scan(at:upTo:)` | reads bytes that the parser does not keep, at a lower cost |
-| `ByteSection.limited(to:)` | gives a step a read limit of its own |
-| `ByteSection.joined(_:)` | reads pieces of a file as one section |
-| `Data.integer(_:at:_:)`, `Data.text(_:)` | decode integers and text, and return `nil` if the bytes are not valid |
-| `unfold(from:until:_:)` | collects values, where each value says where the next one is |
+| `read(at:count:)` | Reads an exact number of bytes |
+| `read(at:upTo:)` | Reads fewer bytes if the section ends first |
+| `integer(_:at:order:)` | Reads one unsigned integer |
+| `decode(at:upTo:_:)` | Reads a header with several fields in one read |
+| `section(at:count:)` | Returns a smaller section, without a read |
+| `ByteSection.joined(_:)` | Joins pieces of a file into one section |
 
-The usual read limit is 16 MB. Give another limit to `file(at:limit:)`, or use `limited(to:)` for one step.
+## Find chunks and bytes
 
-## Tests
+Many formats are a sequence of parts that have a name and a length. Bytes calls all of them chunks. It supports the layouts of ISO media files (MP4, MOV, HEIC), RIFF files (WAV, AVI, WebP), IFF files (AIFF) and PNG files.
 
-`swift test` runs example tests and property tests. The property tests use [hegel-swift](https://github.com/velocityzen/hegel-swift), and run on macOS and Linux only.
+| Function | What it does |
+| --- | --- |
+| `chunks(layout:from:until:)` | Lists the chunks, and reads only their headers |
+| `chunk(named:layout:from:)` | Returns the content of the first chunk with a name |
+| `firstOffset(of:)` | Finds the first place where a sequence of bytes occurs |
+| `lastOffset(of:)` | Finds the last place where a sequence of bytes occurs |
 
-The [benchmarks](Benchmarks/README.md) are in a package of their own.
+A search reads a small part of the file at a time, so a large file takes no more memory than a small one.
+
+## Decode values
+
+These functions work on `Data`. They return `nil` if the bytes do not contain a valid value.
+
+| Function | What it does |
+| --- | --- |
+| `integer(_:at:order:)` | Decodes an unsigned integer in either byte order |
+| `bigEndianInteger` | Decodes all bytes as one integer |
+| `text(encoding:)` | Decodes text in UTF-8, UTF-16, Latin-1 or Mac OS Roman |
+
+## Set the read limit
+
+Each read has a cost. The cost is the number of bytes that you ask for, but at least 64. The total cost of all reads has a limit of 16 MB by default, which is enough for most parsers.
+
+If your parser must read more, you have three options:
+
+- To change the limit for the whole file, use `ByteReader.file(at:limit:)`.
+- To give one step a limit of its own, use `limited(to:)`. This is useful for a search through a large file.
+- To look at many bytes that you do not keep, use `scan(at:upTo:)`. It costs up to 32 times less than a read.
+
+To read many values from a small section, load it into memory with `loaded()`. Later reads are faster, but they still count against the limit.
+
+## Development
+
+Run the tests with this command:
+
+```bash
+swift test
+```
+
+The tests include property tests, which try many random inputs. They use [hegel-swift](https://github.com/velocityzen/hegel-swift) and run only on macOS and Linux.
+
+The benchmarks are in a separate package. See [Benchmarks](Benchmarks/README.md).
 
 ## License
 
-MIT
+Bytes is available under the MIT license. See [LICENSE](LICENSE).

@@ -2,21 +2,35 @@ import FPBracket
 import Foundation
 
 extension ByteReader {
-    /// The number of bytes that one system call reads ahead.
+    /// The number of bytes that a short read takes from the file.
     ///
-    /// Most formats keep several headers in a part of this size.
+    /// Most formats keep several headers in a part of this size, so one system call reads them all.
     private static let windowSize = 4_096
 
-    /// Opens a file for as long as the body of the bracket runs.
+    /// Returns a bracket that opens a file, passes a reader to your closure, and closes the file.
     ///
-    /// The bracket closes the file when the body returns, also after a failure. Symbolic links
-    /// are followed. A folder, a named pipe or a device fails with
-    /// ``ReadError/unreadable(_:)``.
+    /// A `Bracket` is a value that you call like a function. This one closes the file when your
+    /// closure returns, even if the closure returns a failure.
+    ///
+    /// ```swift
+    /// let withFile = ByteReader.file(at: "photo.png")
+    /// let signature = withFile { reader in
+    ///     reader.read(at: 0, count: 8)
+    /// }
+    /// ```
+    ///
+    /// Each call opens the file again and starts with the full read limit. If the path is a
+    /// symbolic link, the bracket opens the file that the link points to. A folder, a named pipe or
+    /// a device fails with ``ReadError/unreadable(_:)``.
+    ///
+    /// - Important: Do not use the reader or its sections after your closure returns, because the
+    ///   file is then closed.
     ///
     /// - Parameters:
     ///   - path: The path of the file.
-    ///   - limit: The total cost of the reads that the reader permits, in bytes.
-    /// - Returns: A bracket that gives a reader of the open file to its body.
+    ///   - limit: The total cost of the reads that each reader permits, in bytes.
+    /// - Returns: A bracket that you call with a closure. The call returns the result of the
+    ///   closure, or a failure if the file cannot be opened.
     public static func file(
         at path: String, limit: Int = defaultLimit
     ) -> Bracket<ByteReader, ReadError> {
@@ -42,16 +56,16 @@ extension ByteReader {
         )
     }
 
-    /// Makes a reader for a file that the caller opened.
+    /// Creates a reader of a file that you opened.
     ///
-    /// The caller closes the file, and must keep it open as long as the reader is in use. The
-    /// reader does not use or change the position of the descriptor.
+    /// Keep the file open while you use the reader, and close it yourself when you are done. The
+    /// reader does not use or change the current position in the file.
     ///
     /// - Parameters:
-    ///   - descriptor: An open descriptor that permits reading.
+    ///   - descriptor: The descriptor of a file that is open for reading.
     ///   - limit: The total cost of the reads that the reader permits, in bytes.
-    /// - Returns: A reader, or ``ReadError/unreadable(_:)`` if the descriptor is not an open
-    ///   file. A folder, a pipe and a device are not files.
+    /// - Returns: A reader, or ``ReadError/unreadable(_:)`` if the descriptor does not belong to an
+    ///   open file. A folder, a pipe or a device is not a file.
     public static func file(
         descriptor: Int32, limit: Int = defaultLimit
     ) -> Result<ByteReader, ReadError> {
@@ -83,8 +97,8 @@ extension ByteReader {
 
     /// Fills a buffer with the bytes of an open file, starting at an offset.
     ///
-    /// - Returns: The number of bytes read. It is less than the size of the buffer only if the
-    ///   file ends first.
+    /// - Returns: The number of bytes that were read. It is less than the size of the buffer only
+    ///   if the file ends first.
     private static func read(
         from descriptor: Int32, at offset: Int, into buffer: UnsafeMutableRawBufferPointer
     ) -> Result<Int, ReadError> {
@@ -106,7 +120,7 @@ extension ByteReader {
         return .success(filled)
     }
 
-    /// Describes a system error code in words.
+    /// Returns an error that describes a system error code in words.
     private static func unreadable(_ code: Int32) -> ReadError {
         switch code {
             case ENOENT: .unreadable("no such file or directory")

@@ -2,32 +2,43 @@ import FP
 import Foundation
 
 extension [Chunk] {
-    /// Returns the chunks in the first RIFF list of a type.
+    /// Returns the chunks in the first RIFF list of the given type.
     ///
-    /// RIFF files keep related values in a chunk with the name `LIST`. The first four characters
-    /// of its content are the type of the list, such as `INFO`.
+    /// RIFF files store related values in a chunk with the name `LIST`. The content of that chunk
+    /// starts with four characters for the type of the list, and more chunks follow. This example
+    /// reads the title of a WAV file from its `INFO` list:
     ///
-    /// - Parameter type: The four characters of the type.
+    /// ```swift
+    /// let title = chunks
+    ///     .list(ofType: "INFO")
+    ///     .flatMapFound { info in info.text(of: "INAM") }
+    /// ```
+    ///
+    /// - Parameter type: The type of the list, such as `INFO`.
     /// - Returns: The chunks in the list, or `nil` if there is no list of this type.
-    public func list(_ type: ChunkName) -> Result<[Chunk]?, ReadError> {
+    public func list(ofType type: ChunkName) -> Result<[Chunk]?, ReadError> {
         filter { $0.name == "LIST" }
             .firstValue { list in
                 list.content.read(at: 0, upTo: 4).map { $0.name(at: 0) == type ? list : nil }
             }
-            .mapFound { list in list.content.chunks(.riff, from: 4) }
+            .mapFound { list in list.content.chunks(layout: .riff, from: 4) }
     }
 
-    /// Returns the text of the first chunk that has the name and is not empty.
+    /// Returns the text of the first chunk that has the given name and is not empty.
     ///
-    /// RIFF does not specify an encoding. This tries UTF-8 first, because text in another encoding
-    /// is almost never valid UTF-8. If that fails, it uses Latin-1.
+    /// RIFF does not specify an encoding for text. This function tries UTF-8 first, because text in
+    /// another encoding is almost never valid UTF-8. If the bytes are not valid UTF-8, it uses
+    /// Latin-1.
     ///
-    /// - Parameter name: The four characters that name the chunk.
-    /// - Returns: The text, or `nil` if no such chunk has text.
+    /// - Parameter name: The name of the chunk, such as `INAM` for a title.
+    /// - Returns: The text without white space at both ends, or `nil` if no chunk with the name
+    ///   contains text.
     public func text(of name: ChunkName) -> Result<String?, ReadError> {
         firstValue { chunk in
             chunk.name == name
-                ? chunk.content.readAll().map { $0.text(.utf8) ?? $0.text(.latin1) }
+                ? chunk.content.readAll().map {
+                    $0.text(encoding: .utf8) ?? $0.text(encoding: .latin1)
+                }
                 : .success(nil)
         }
     }

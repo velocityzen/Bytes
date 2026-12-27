@@ -2,14 +2,17 @@ import FP
 import Foundation
 
 extension ByteSection {
-    /// Joins parts of a file so that they read as one section.
+    /// Joins several sections into one.
     ///
-    /// Some formats cut a value into pieces and store the pieces in different places. A read
-    /// takes bytes only from the pieces that it needs, so it costs nothing to skip a large piece.
+    /// Some formats cut a value into pieces and store the pieces in different places. The joined
+    /// section lets you read the value as if its bytes were in one place.
+    ///
+    /// Joining sections reads nothing from the file. Later reads take bytes only from the pieces
+    /// that they need, and they count against the read limits of those pieces.
     ///
     /// - Parameter sections: The pieces, in the order in which they belong together.
-    /// - Returns: The section, or ``ReadError/damaged`` if the total size is too large for
-    ///   `Int`. A file can name one large piece many times.
+    /// - Returns: The joined section, or ``ReadError/damaged`` if its size is too large for `Int`.
+    ///   This can happen if a hostile file uses one large piece many times.
     public static func joined(_ sections: [ByteSection]) -> Result<ByteSection, ReadError> {
         Result.fromOptional(JoinedSections(sections), error: .damaged).map { pieces in
             ByteSection(ByteReader(size: pieces.size, fill: pieces.read(into:at:)))
@@ -17,7 +20,7 @@ extension ByteSection {
     }
 }
 
-/// Pieces of a file, with the offset of each piece in the joined section.
+/// The pieces of a joined section, with the offset at which each piece starts.
 private struct JoinedSections {
     /// The pieces that are not empty.
     private let sections: [ByteSection]
@@ -26,7 +29,7 @@ private struct JoinedSections {
     /// The total size of all pieces, in bytes.
     let size: Int
 
-    /// Finds the offset of each piece. The result is `nil` if the total size is too large.
+    /// Finds the offset of each piece. Returns `nil` if the total size is too large for `Int`.
     init?(_ sections: [ByteSection]) {
         self.sections = sections.filter { $0.size > 0 }
         var end = 0
@@ -44,7 +47,9 @@ private struct JoinedSections {
         self.size = end
     }
 
-    /// Fills a buffer from an offset, across as many pieces as it takes.
+    /// Fills a buffer with the bytes at an offset, from as many pieces as necessary.
+    ///
+    /// - Returns: The number of bytes that were read.
     func read(into buffer: UnsafeMutableRawBufferPointer, at offset: Int) -> Result<
         Int, ReadError
     > {

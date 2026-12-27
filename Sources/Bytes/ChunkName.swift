@@ -1,17 +1,31 @@
 /// The four bytes that name a chunk, such as `moov`.
 ///
-/// The bytes are kept as one integer. So a comparison of two names is one instruction, and a name
-/// takes no memory of its own.
+/// You can write a name as a string literal:
+///
+/// ```swift
+/// let name: ChunkName = "moov"
+/// ```
+///
+/// Each byte is one Latin-1 character. Most names use only ASCII, but some QuickTime names start
+/// with `©`. A name stores its bytes as one integer, so it is fast to compare two names.
 public struct ChunkName: Hashable, Sendable {
-    /// The four bytes, as a big-endian integer.
+    /// The four bytes as a big-endian integer.
+    ///
+    /// For example, the code of `moov` is `0x6D6F6F76`.
     public let code: UInt32
 
+    /// Creates a name from its four bytes.
+    ///
+    /// - Parameter code: The four bytes as a big-endian integer.
     @inlinable
     public init(code: UInt32) {
         self.code = code
     }
 
-    /// Creates a name from a text, or `nil` if the text does not have four Latin-1 characters.
+    /// Creates a name from a string that you get at run time.
+    ///
+    /// - Parameter text: The four characters of the name.
+    /// - Returns: The name, or `nil` if the string does not have exactly four Latin-1 characters.
     public init?(_ text: String) {
         let scalars = text.unicodeScalars
         guard scalars.count == 4, scalars.allSatisfy({ $0.value < 0x100 }) else {
@@ -20,20 +34,24 @@ public struct ChunkName: Hashable, Sendable {
         self.init(code: scalars.reduce(0) { $0 << 8 | $1.value })
     }
 
-    /// A Boolean value that indicates whether all bytes are visible ASCII characters or spaces, as
-    /// in the names of all RIFF chunks.
+    /// A Boolean value that indicates whether all bytes are visible ASCII characters or spaces.
+    ///
+    /// This is true for the names of all RIFF chunks.
     var isASCII: Bool {
         withUnsafeBytes(of: code) { $0.allSatisfy { (0x20...0x7E).contains($0) } }
     }
 
-    /// The name as text. Each byte is one Latin-1 character, because some names start with `©`.
+    /// The name as a string of four Latin-1 characters.
     public var text: String {
         withUnsafeBytes(of: code.bigEndian) { String(latin1: $0) }
     }
 }
 
 extension ChunkName: ExpressibleByStringLiteral {
-    /// Creates a name from four Latin-1 characters.
+    /// Creates a name from a string literal.
+    ///
+    /// - Parameter name: The four characters of the name.
+    /// - Precondition: The literal has exactly four Latin-1 characters.
     @inlinable
     public init(stringLiteral name: StaticString) {
         if name.hasPointerRepresentation, name.utf8CodeUnitCount == 4 {
@@ -50,5 +68,6 @@ extension ChunkName: ExpressibleByStringLiteral {
 }
 
 extension ChunkName: CustomStringConvertible {
+    /// The name as a string of four Latin-1 characters.
     public var description: String { text }
 }

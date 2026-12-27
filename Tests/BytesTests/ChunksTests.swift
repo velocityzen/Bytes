@@ -13,8 +13,8 @@ struct ChunksTests {
     func tooLong() throws {
         let file = section(
             [0, 0, 0, 9] + Array("wide".utf8) + [1] + [0, 0, 0, 99] + Array("mdat".utf8))
-        #expect(try file.chunk("wide", .iso).get()?.readAll().get() == Data([1]))
-        #expect(throws: ReadError.damaged) { try file.chunk("moov", .iso).get() }
+        #expect(try file.chunk(named: "wide", layout: .iso).get()?.readAll().get() == Data([1]))
+        #expect(throws: ReadError.damaged) { try file.chunk(named: "moov", layout: .iso).get() }
     }
 
     @Test("The last chunk of a recording that was stopped has the bytes that are there")
@@ -22,7 +22,7 @@ struct ChunksTests {
         let file = section(
             Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WAVEfmt ".utf8) + [1, 0, 0, 0, 7, 0]
                 + Array("data".utf8) + [255, 255, 255, 255, 1, 2, 3])
-        let chunks = try file.form().flatMap { $0.chunks(.riff) }.get()
+        let chunks = try file.form().flatMap { $0.chunks(layout: .riff) }.get()
         #expect(chunks.map(\.name) == ["fmt ", "data"])
         #expect(try chunks.map { try $0.content.readAll().get() } == [Data([7]), Data([1, 2, 3])])
     }
@@ -32,7 +32,7 @@ struct ChunksTests {
         let start = Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WAVE".utf8)
         let data = Array("data".utf8) + [0, 0, 0, 0]
         let chunks = { (bytes: [UInt8]) in
-            try section(start + data + bytes).form().flatMap { $0.chunks(.riff) }.get()
+            try section(start + data + bytes).form().flatMap { $0.chunks(layout: .riff) }.get()
         }
         let sound = try chunks([1, 200, 3, 4, 5])
         #expect(sound.map(\.name) == ["data"])
@@ -47,7 +47,7 @@ struct ChunksTests {
     @Test("A box shorter than its own header is damage", arguments: 2...7)
     func tooShort(length: UInt8) {
         let file = section([0, 0, 0, length] + Array("moov".utf8))
-        #expect(throws: ReadError.damaged) { try file.chunks(.iso).get() }
+        #expect(throws: ReadError.damaged) { try file.chunks(layout: .iso).get() }
     }
 
     @Test("A section gives nothing from outside it")
@@ -59,6 +59,36 @@ struct ChunksTests {
         #expect(part.read(at: -1, count: 1) == .failure(.damaged))
         #expect(part.read(at: 6, upTo: 1) == .failure(.damaged))
         #expect(try part.section(from: 5).get().size == 0)
+    }
+
+    @Test("An offset before the section is damage", arguments: [.min, .min + 1, -100, -1])
+    func offsetsBeforeTheStart(offset: Int) {
+        let file = section(Array(repeating: 0, count: 20))
+        #expect(file.read(at: offset, count: 1) == .failure(.damaged))
+        #expect(file.read(at: offset, upTo: 1) == .failure(.damaged))
+        #expect(file.scan(at: offset, upTo: 1) == .failure(.damaged))
+        #expect(file.integer(UInt8.self, at: offset, order: .big) == .failure(.damaged))
+        #expect(file.decode(at: offset, upTo: 1) { $0.byteCount } == .failure(.damaged))
+        #expect(throws: ReadError.damaged) { try file.section(at: offset, count: 1).get() }
+        #expect(throws: ReadError.damaged) { try file.section(from: offset).get() }
+        // A section without space for a header has no chunks, but the offset is still not valid
+        for file in [file, section([])] {
+            #expect(throws: ReadError.damaged) { try file.chunks(layout: .png, from: offset).get() }
+            #expect(throws: ReadError.damaged) {
+                try file.chunk(named: "IHDR", layout: .png, from: offset).get()
+            }
+        }
+    }
+
+    @Test("An offset after the section is damage, but a chunk list ends", arguments: [21, .max])
+    func offsetsAfterTheEnd(offset: Int) throws {
+        let file = section(Array(repeating: 0, count: 20))
+        #expect(file.read(at: offset, count: 0) == .failure(.damaged))
+        #expect(file.read(at: offset, upTo: 1) == .failure(.damaged))
+        #expect(file.scan(at: offset, upTo: 1) == .failure(.damaged))
+        #expect(throws: ReadError.damaged) { try file.section(from: offset).get() }
+        #expect(try file.chunks(layout: .png, from: offset).get().isEmpty)
+        #expect(try file.chunk(named: "IHDR", layout: .png, from: offset).get() == nil)
     }
 
     /// A PNG file that has only chunks of pixels, all with the same size. The bytes are made when
@@ -83,14 +113,15 @@ struct ChunksTests {
 
     @Test("A large file with the chunks of 4 KB that ffmpeg writes is not over the limit")
     func manyChunks() {
-        let result = pixels(chunkSize: 4_096, count: 193_000_000 / 4_108).chunk("eXIf", .png)
+        let result = pixels(chunkSize: 4_096, count: 193_000_000 / 4_108)
+            .chunk(named: "eXIf", layout: .png)
         #expect(result.map { $0 == nil } == .success(true))
     }
 
     @Test("A file that is made of very many small chunks reaches the limit")
     func tooManyChunks() {
         #expect(throws: ReadError.readLimitExceeded) {
-            try pixels(chunkSize: 0, count: 10_000_000).chunk("eXIf", .png).get()
+            try pixels(chunkSize: 0, count: 10_000_000).chunk(named: "eXIf", layout: .png).get()
         }
     }
 

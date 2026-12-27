@@ -32,6 +32,7 @@ private func benchmarkFile(
     }
 }
 
+/// Runs a benchmark with the same bytes in memory.
 private func benchmarkMemory(
     _ name: String, scaling: BenchmarkScalingFactor = .kilo,
     _ body: @escaping (ByteSection) throws -> Void
@@ -43,6 +44,7 @@ private func benchmarkMemory(
     }
 }
 
+/// Opens a file, and passes a section with the whole file to a closure.
 private func withSection<Value>(
     _ url: URL, _ body: (ByteSection) -> Result<Value, ReadError>
 ) throws -> Value {
@@ -65,17 +67,17 @@ let benchmarks: @Sendable () -> Void = {
     }
 
     benchmarkFile("read an integer") { url in
-        blackHole(try withSection(url) { $0.integer(UInt32.self, at: 8, .big) })
+        blackHole(try withSection(url) { $0.integer(UInt32.self, at: 8, order: .big) })
     }
     benchmarkMemory("read an integer") { section in
-        blackHole(try section.integer(UInt32.self, at: 8, .big).get())
+        blackHole(try section.integer(UInt32.self, at: 8, order: .big).get())
     }
 
     benchmarkFile("list 1,000 chunks", scaling: .one) { url in
-        blackHole(try withSection(url) { $0.chunks(.png, from: 8) }.count)
+        blackHole(try withSection(url) { $0.chunks(layout: .png, from: 8) }.count)
     }
     benchmarkMemory("list 1,000 chunks", scaling: .one) { section in
-        blackHole(try section.chunks(.png, from: 8).get().count)
+        blackHole(try section.chunks(layout: .png, from: 8).get().count)
     }
 
     benchmarkFile("search 4 MB forward", scaling: .one) { url in

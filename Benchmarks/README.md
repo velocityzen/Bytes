@@ -1,14 +1,14 @@
 # Benchmarks
 
-These benchmarks measure Bytes. They use [ordo-one/benchmark](https://github.com/ordo-one/benchmark). They are in a package of their own, so Bytes does not depend on the benchmark package.
+These benchmarks measure the speed and the memory use of Bytes. They use [ordo-one/benchmark](https://github.com/ordo-one/benchmark). They are in a separate package, so Bytes itself does not depend on the benchmark package.
 
-Each benchmark records time, instructions, system calls, allocations, and the retains and releases of objects. These values are for one call. The peak memory is the largest memory of the process while the benchmark ran.
+Each benchmark records the time, the instructions, the system calls and the memory allocations of one call. It also records how often Swift retains and releases objects, which is the cost of reference counting. The peak memory is different, because it is for the whole process and not for one call.
 
-Each function is measured with a file and with the same bytes in memory. The benchmark `read the start (baseline)` is the minimum for a file. It opens the file and reads 64 bytes with `FileHandle`.
+Most benchmarks run twice, with a file and with the same bytes in memory. The benchmark `read the start (baseline)` shows the lowest possible cost for a file. It opens the file and reads 64 bytes with `FileHandle`, without Bytes.
 
 ## Run the benchmarks
 
-You need macOS 27 and Swift 6.4 or later. Run this command in this directory:
+You need macOS 27 or later and Swift 6.4 or later. Run this command in the `Benchmarks` directory:
 
 ```bash
 swift package --allow-writing-to-package-directory benchmark
@@ -28,9 +28,9 @@ After the change, compare the new code with it:
 swift package benchmark baseline compare before
 ```
 
-Look at the allocations, the retains and the releases first. They are almost the same in each run of the same code. Times change with the load of the computer.
+Look at the allocations, the retains and the releases first. These counts are almost the same in each run of the same code. The times are less reliable, because they depend on the load of the computer.
 
-`baseline check` fails only if one of those counts changes by more than 5 percent:
+To get a pass or a fail, use `baseline check`. It fails only if one of those counts changes by more than 5 percent:
 
 ```bash
 swift package benchmark baseline check before

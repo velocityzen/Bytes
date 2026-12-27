@@ -49,10 +49,10 @@ struct DataValuesProperties {
             let data = Self.slice(bytes, skipping: skipped)
             let value: UInt64? =
                 switch width {
-                    case 1: data.integer(UInt8.self, at: offset, order).map(UInt64.init)
-                    case 2: data.integer(UInt16.self, at: offset, order).map(UInt64.init)
-                    case 4: data.integer(UInt32.self, at: offset, order).map(UInt64.init)
-                    default: data.integer(UInt64.self, at: offset, order)
+                    case 1: data.integer(UInt8.self, at: offset, order: order).map(UInt64.init)
+                    case 2: data.integer(UInt16.self, at: offset, order: order).map(UInt64.init)
+                    case 4: data.integer(UInt32.self, at: offset, order: order).map(UInt64.init)
+                    default: data.integer(UInt64.self, at: offset, order: order)
                 }
             #expect(value == Self.reference(bytes, at: offset, width: width, order))
 
@@ -62,6 +62,47 @@ struct DataValuesProperties {
                 try tc.event("whole")
                 if offset + width == bytes.count { try tc.event("at the end") }
                 if skipped > 0 { try tc.event("in a slice") }
+            }
+        }
+    }
+
+    /// A range of the data is its bytes, and nil exactly when a part of it is outside.
+    @Test(.hegel(testCases: 2_000))
+    func rangesAreTheirBytes() throws {
+        try property(reaching: ["inside", "outside", "in a slice"]) { tc in
+            let bytes = try tc.draw(.bytes(count: 0...20), named: "bytes")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+            let read = try tc.draw(ByteReaderProperties.read(size: bytes.count), named: "read")
+
+            let data = Self.slice(bytes, skipping: skipped)
+            let range = data.bytes(at: read.offset, count: read.count)
+            let isInside = ByteReaderProperties.isInside(read, size: bytes.count)
+            #expect(
+                range.map(Array.init)
+                    == (isInside ? Array(bytes[read.offset..<read.offset + read.count]) : nil))
+
+            try tc.event(isInside ? "inside" : "outside")
+            if isInside, skipped > 0, read.count > 0 { try tc.event("in a slice") }
+        }
+    }
+
+    /// One to eight bytes are one big-endian integer, and nil if it is too large for `Int`.
+    /// Differential: the standard library reads the same bytes as hexadecimal digits.
+    @Test(.hegel(testCases: 2_000))
+    func bigEndianIntegerIsAllBytes() throws {
+        try property(reaching: ["fits", "too large", "no bytes", "too many bytes"]) { tc in
+            let bytes = try tc.draw(.bytes(count: 0...10), named: "bytes")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+
+            let digits = bytes.map { String($0 >> 4, radix: 16) + String($0 & 0xF, radix: 16) }
+            let expected = bytes.count > 8 ? nil : Int(digits.joined(), radix: 16)
+            #expect(Self.slice(bytes, skipping: skipped).bigEndianInteger == expected)
+
+            if expected != nil {
+                try tc.event("fits")
+            } else {
+                try tc.event(
+                    bytes.isEmpty ? "no bytes" : bytes.count > 8 ? "too many bytes" : "too large")
             }
         }
     }
@@ -103,7 +144,7 @@ struct DataValuesProperties {
 
             let text = Self.encode(before + word + after, encoding)
             let end = garbage.map { Self.encode("\0", encoding) + $0 } ?? []
-            #expect(Self.slice(text + end, skipping: skipped).text(encoding) == word)
+            #expect(Self.slice(text + end, skipping: skipped).text(encoding: encoding) == word)
 
             try tc.event(garbage == nil ? "ends at the end" : "ends at a NUL")
             if zip(text, text.dropFirst()).contains(where: { $0 == 0 && $1 == 0 }) {
@@ -134,7 +175,7 @@ struct DataValuesProperties {
                 .element(of: [0x41, 0x20, 0x00, 0xC3, 0xA9, 0xD8, 0xDC, 0xFF]),
                 .integer(in: 0...255))
             let bytes = try tc.draw(.array(of: byte, count: 0...24), named: "bytes")
-            let text = Data(bytes).text(encoding)
+            let text = Data(bytes).text(encoding: encoding)
 
             if let text {
                 #expect(!text.isEmpty)

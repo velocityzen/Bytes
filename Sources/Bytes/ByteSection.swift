@@ -1,10 +1,24 @@
 import Foundation
 
-/// A part of a file, such as one chunk.
+/// A part of a file that has its own offsets and its own bounds.
 ///
-/// Offsets count from the start of the section. A read outside the section fails, so a parser
-/// cannot leave the part that it works on. All sections of a file share the read limit of its
-/// ``ByteReader``.
+/// A section can be a whole file, one chunk of it, or several pieces that you join. Offsets count
+/// from the start of the section. A read outside the section fails with ``ReadError/damaged``, so
+/// the code that parses one chunk cannot read the bytes of the next one.
+///
+/// This example reads the width of a PNG image, which is the first integer in its `IHDR` chunk:
+///
+/// ```swift
+/// let withFile = ByteReader.file(at: "photo.png")
+/// let width = withFile { reader in
+///     ByteSection(reader)
+///         .chunk(named: "IHDR", layout: .png, from: 8)
+///         .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
+/// }
+/// ```
+///
+/// Creating a section reads nothing from the file. All sections of a file share the read limit of
+/// its ``ByteReader``, unless you use ``limited(to:)``.
 public struct ByteSection {
     private let reader: ByteReader
     /// The offset of the section in the file.
@@ -12,7 +26,9 @@ public struct ByteSection {
     /// The size of the section, in bytes.
     public let size: Int
 
-    /// Creates a section that covers the whole file.
+    /// Creates a section that contains the whole file.
+    ///
+    /// - Parameter reader: The reader of the file.
     public init(_ reader: ByteReader) {
         self.init(reader: reader, start: 0, size: reader.size)
     }
@@ -25,7 +41,11 @@ public struct ByteSection {
 
     /// Reads exactly `count` bytes, starting at `offset`.
     ///
-    /// - Returns: The bytes, or ``ReadError/damaged`` if the range is not inside the section.
+    /// - Parameters:
+    ///   - offset: The offset of the first byte in the section.
+    ///   - count: The number of bytes to read.
+    /// - Returns: The bytes, or ``ReadError/damaged`` if a part of the range is outside the
+    ///   section.
     public func read(at offset: Int, count: Int) -> Result<Data, ReadError> {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
@@ -34,8 +54,9 @@ public struct ByteSection {
         return reader.read(at: start + offset, count: count)
     }
 
-    /// Reads exactly `count` bytes into memory that the caller uses again. See
-    /// ``ByteReader/withBytes(at:count:buffer:_:)``.
+    /// Reads exactly `count` bytes, and passes them to a closure that does not keep them.
+    ///
+    /// See ``ByteReader/withBytes(at:count:buffer:_:)``.
     func withBytes<Value>(
         at offset: Int, count: Int, buffer: inout Data, _ body: (UnsafeRawBufferPointer) -> Value
     ) -> Result<Value, ReadError> {
@@ -45,27 +66,56 @@ public struct ByteSection {
         return reader.withBytes(at: start + offset, count: count, buffer: &buffer, body)
     }
 
-    /// Reads up to `count` bytes, starting at `offset`. Returns fewer if the section ends first.
+    /// Reads up to `count` bytes, starting at `offset`.
+    ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte in the section.
+    ///   - count: The largest number of bytes to read.
+    /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
+    ///   fewer than `count` bytes if the section ends first.
     public func read(at offset: Int, upTo count: Int) -> Result<Data, ReadError> {
-        read(at: offset, count: min(count, max(0, size - offset)))
+        read(at: offset, count: min(count, self.count(from: offset)))
     }
 
-    /// Reads up to `count` bytes that the parser goes through once and does not keep.
+    /// Reads up to `count` bytes that you look at once and do not keep.
     ///
-    /// This costs less than a normal read, so a parser can go through a large part of a file.
+    /// A scan costs less than a normal read, so a parser can go through a large part of a file. See
+    /// ``ByteReader/scan(at:count:)``.
+    ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte in the section.
+    ///   - count: The largest number of bytes to read.
+    /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
+    ///   fewer than `count` bytes if the section ends first.
     public func scan(at offset: Int, upTo count: Int) -> Result<Data, ReadError> {
         section(from: offset).flatMap { rest in
-            reader.read(at: start + offset, count: min(count, rest.size), isScan: true)
+            reader.scan(at: start + offset, count: min(count, rest.size))
         }
     }
 
-    /// Decodes a value from up to `count` bytes, starting at `offset`.
+    /// Reads up to `count` bytes, and makes a value from them.
     ///
-    /// This is faster than a read if the value does not keep the bytes. The span has fewer bytes
-    /// if the section ends first.
+    /// Use this to read a header with several fields. One read costs less than a separate read for
+    /// each field.
+    ///
+    /// ```swift
+    /// // The width and the height of a PNG image are next to each other
+    /// let size = header.decode(at: 0, upTo: 8) { bytes in
+    ///     (width: bytes.integer(UInt32.self, at: 0, order: .big),
+    ///      height: bytes.integer(UInt32.self, at: 4, order: .big))
+    /// }
+    /// ```
+    ///
+    /// - Parameters:
+    ///   - offset: The offset of the first byte in the section.
+    ///   - count: The largest number of bytes to read.
+    ///   - body: A closure that makes a value from the bytes. It gets fewer than `count` bytes if
+    ///     the section ends first.
+    /// - Returns: The value that the closure returns, or ``ReadError/damaged`` if `offset` is
+    ///   outside the section.
     @inlinable
     public func decode<Value>(
-        at offset: Int, upTo count: Int, _ body: (RawSpan) -> Value
+        at offset: Int, upTo count: Int, _ body: (_ bytes: RawSpan) -> Value
     ) -> Result<Value, ReadError> {
         switch read(at: offset, upTo: count) {
             case .success(let bytes): .success(body(bytes.bytes))
@@ -73,49 +123,61 @@ public struct ByteSection {
         }
     }
 
-    /// Reads the whole section.
+    /// Reads all bytes of the section.
+    ///
+    /// The cost of the read depends on the size of the section, so a large section can go over the
+    /// read limit.
     public func readAll() -> Result<Data, ReadError> {
         read(at: 0, count: size)
     }
 
-    /// Reads the whole section into memory, and returns it as a section of its own.
+    /// Reads the whole section into memory, and returns a section that reads from there.
     ///
-    /// Use this for a small part with many values. The reads of the new section count against the
-    /// limit of the file, so a file cannot make its parser go through the same part again and
-    /// again.
+    /// Use this for a small section from which you read many values. Later reads do not use the
+    /// file, so they are faster. They still count against the read limit of this section.
+    ///
+    /// - Returns: A section with the same bytes, or a failure if they cannot be read.
     public func loaded() -> Result<ByteSection, ReadError> {
         readAll().map { ByteSection(reader.reader(of: $0)) }
     }
 
     /// Reads one unsigned integer.
     ///
-    /// To read several integers that are side by side, read their bytes once and use
-    /// `Data.integer(_:at:_:)`. One read costs less than many.
+    /// ```swift
+    /// let width = header.integer(UInt32.self, at: 0, order: .big)
+    /// ```
+    ///
+    /// To read several integers that are next to each other, use ``decode(at:upTo:_:)``. One read
+    /// costs less than many.
     ///
     /// - Parameters:
-    ///   - type: The type of the integer, which also gives its width.
-    ///   - offset: The offset of the first byte.
+    ///   - type: The type of the integer, which also sets the number of bytes to read.
+    ///   - offset: The offset of the first byte in the section.
     ///   - order: The order of the bytes.
+    /// - Returns: The integer, or ``ReadError/damaged`` if a part of it is outside the section.
     @inlinable
     public func integer<Value: FixedWidthInteger & UnsignedInteger & BitwiseCopyable>(
-        _ type: Value.Type, at offset: Int, _ order: ByteOrder
+        _ type: Value.Type, at offset: Int, order: ByteOrder
     ) -> Result<Value, ReadError> {
         // A switch, because the compiler does not specialize `flatMap` here
         switch read(at: offset, count: Value.bitWidth / 8) {
             case .failure(let error): return .failure(error)
             case .success(let bytes):
-                guard let value = bytes.integer(type, at: 0, order) else {
+                guard let value = bytes.integer(type, at: 0, order: order) else {
                     return .failure(.damaged)
                 }
                 return .success(value)
         }
     }
 
-    /// Returns the part of this section that has `count` bytes and starts at `offset`.
+    /// Returns the part of this section that starts at `offset` and has `count` bytes.
     ///
-    /// This reads nothing from the file.
+    /// This function reads nothing from the file, so it has no cost.
     ///
-    /// - Returns: The part, or ``ReadError/damaged`` if it is not inside this section.
+    /// - Parameters:
+    ///   - offset: The offset of the first byte of the part.
+    ///   - count: The number of bytes in the part.
+    /// - Returns: The part, or ``ReadError/damaged`` if some of it is outside this section.
     public func section(at offset: Int, count: Int) -> Result<ByteSection, ReadError> {
         // The sum of the offset and the count can overflow, so compare without it
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
@@ -125,16 +187,37 @@ public struct ByteSection {
     }
 
     /// Returns the part of this section from `offset` to the end.
+    ///
+    /// This function reads nothing from the file, so it has no cost.
+    ///
+    /// - Parameter offset: The offset of the first byte of the part.
+    /// - Returns: The part, or ``ReadError/damaged`` if `offset` is outside this section. The part
+    ///   is empty if `offset` is the end of the section.
     public func section(from offset: Int) -> Result<ByteSection, ReadError> {
-        section(at: offset, count: max(0, size - offset))
+        section(at: offset, count: count(from: offset))
     }
 
-    /// Returns this section with a read limit of its own.
+    /// Returns the number of bytes from `offset` to the end, or zero if `offset` is outside the
+    /// section.
+    private func count(from offset: Int) -> Int {
+        // If the offset is far below zero, `size - offset` overflows
+        (0...size).contains(offset) ? size - offset : 0
+    }
+
+    /// Returns a section with the same bytes that has a read limit of its own.
     ///
-    /// Reads in the new section, and in its parts, do not count against the limit of this one. If
-    /// this section joins other sections, those keep their limits.
+    /// Use it for a step that reads much more than the others, such as a search through a large
+    /// file. The reads of the new section and its parts do not count against the limit of this one.
+    ///
+    /// ```swift
+    /// let offset = file.limited(to: 100 * 1024 * 1024).firstOffset(of: "%%EOF".utf8)
+    /// ```
+    ///
+    /// If this section comes from ``joined(_:)``, the reads also count against the limits of the
+    /// sections that you joined.
     ///
     /// - Parameter limit: The total cost of the reads that the new section permits, in bytes.
+    /// - Returns: A new section with the same bytes.
     public func limited(to limit: Int) -> ByteSection {
         ByteSection(reader: reader.limited(to: limit), start: start, size: size)
     }

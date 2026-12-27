@@ -29,9 +29,9 @@ struct ByteReaderProperties {
     )
     .map { size, pattern in (0..<size).map { pattern[$0 % pattern.count] } }
 
-    /// Reads inside the file, and reads with offsets and counts that a damaged file can hold:
+    /// A read inside the file, or a read with an offset and a count that a damaged file can hold:
     /// around both ends, negative, and so large that their sum overflows
-    static func reads(size: Int) -> Gen<[Read]> {
+    static func read(size: Int) -> Gen<Read> {
         let inside = Gen<Read> { tc in
             let offset = try tc.draw(.int(in: 0...size))
             let left = size - offset
@@ -42,9 +42,11 @@ struct ByteReaderProperties {
         let anything = Gen<Int>.oneOf(
             .element(of: [0, 1, size - 1, size, size + 1, -1, .max, .max - size, .min]),
             .int(in: 0...(size + 10)), .int())
-        return .array(
-            of: .oneOf(inside, Hegel.zip(anything, anything).map { Read(offset: $0, count: $1) }),
-            count: 0...30)
+        return .oneOf(inside, Hegel.zip(anything, anything).map { Read(offset: $0, count: $1) })
+    }
+
+    static func reads(size: Int) -> Gen<[Read]> {
+        .array(of: read(size: size), count: 0...30)
     }
 
     /// Too little for one read, enough for a few, and enough for all
@@ -80,7 +82,10 @@ struct ByteReaderProperties {
             #expect(reader.size == contents.count)
             var left = limit
             for read in reads {
-                let result = reader.read(at: read.offset, count: read.count, isScan: isScan)
+                let result =
+                    isScan
+                    ? reader.scan(at: read.offset, count: read.count)
+                    : reader.read(at: read.offset, count: read.count)
                 let full = isScan ? read.count / 32 : read.count
                 let cost = full < Self.least ? Self.least : full
                 if !Self.isInside(read, size: contents.count) {

@@ -4,26 +4,32 @@ import Foundation
 private let searchWindow = 65_536
 
 extension ByteSection {
-    /// Returns the offset of the first place where a pattern occurs.
+    /// Finds the first place where a sequence of bytes occurs in the section.
     ///
-    /// The search reads the section in windows of a fixed size, so a large section takes no more
-    /// memory than a small one. It stops at the first match, and costs about as much as the bytes
-    /// up to there. If a section is larger than the limit of its reader, give the search a limit
-    /// of its own with ``limited(to:)``.
+    /// ```swift
+    /// let offset = file.firstOffset(of: "%PDF-".utf8)
+    /// ```
+    ///
+    /// The search reads a small part of the section at a time, so a large section takes no more
+    /// memory than a small one. It stops at the first match. The cost is about the number of bytes
+    /// before the match, or the size of the section if there is no match.
+    ///
+    /// The search fails with ``ReadError/readLimitExceeded`` if it goes over the read limit. To
+    /// search a large section, use ``limited(to:)`` to give the search a limit of its own.
     ///
     /// - Parameter pattern: The bytes to find. An empty pattern occurs at offset zero.
-    /// - Returns: The offset, or `nil` if the pattern does not occur.
+    /// - Returns: The offset of the first byte of the match, or `nil` if there is no match.
     public func firstOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ReadError> {
         firstOffset(of: Array(pattern), window: searchWindow)
     }
 
-    /// Returns the offset of the last place where a pattern occurs.
+    /// Finds the last place where a sequence of bytes occurs in the section.
     ///
-    /// This is the same as ``firstOffset(of:)``, but it starts at the end of the section and
-    /// reads backward.
+    /// This function works like ``firstOffset(of:)``, but it starts at the end of the section and
+    /// reads backward. Use it for formats that store their index at the end, such as ZIP.
     ///
-    /// - Parameter pattern: The bytes to find. An empty pattern occurs at the end.
-    /// - Returns: The offset, or `nil` if the pattern does not occur.
+    /// - Parameter pattern: The bytes to find. An empty pattern occurs at the end of the section.
+    /// - Returns: The offset of the first byte of the match, or `nil` if there is no match.
     public func lastOffset(of pattern: some Collection<UInt8>) -> Result<Int?, ReadError> {
         lastOffset(of: Array(pattern), window: searchWindow)
     }
@@ -59,7 +65,7 @@ extension ByteSection {
         return .success(nil)
     }
 
-    /// Searches in one window, and returns the offset of a match in the section.
+    /// Searches one window, and returns the offset of the match in the section.
     private func find(
         _ pattern: [UInt8], in window: Range<Int>, _ buffer: inout Data,
         _ search: (UnsafeRawBufferPointer, UnsafeRawBufferPointer) -> Int?

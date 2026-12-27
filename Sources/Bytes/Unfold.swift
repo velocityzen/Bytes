@@ -1,18 +1,36 @@
-/// Collects values that follow one another, where each value says where the next one is.
+/// Collects values in an array, where each value tells you where to find the next one.
 ///
-/// This always ends for a file, because each read has a cost and the total cost has a limit. See
-/// ``ByteReader``.
+/// In many formats, each entry of a list starts with its own length. You know where an entry starts
+/// only after you read the one before it. This example reads a list of names, in which one byte
+/// before each name contains its length:
+///
+/// ```swift
+/// let names = unfold(from: 0) { offset -> Result<(value: Data, next: Int)?, ReadError> in
+///     guard offset < section.size else {
+///         return .success(nil)
+///     }
+///     return section.integer(UInt8.self, at: offset, order: .big).flatMap { length in
+///         section.read(at: offset + 1, count: Int(length)).map { name in
+///             (value: name, next: offset + 1 + name.count)
+///         }
+///     }
+/// }
+/// ```
+///
+/// A damaged list can lead back to its own start and never end. If each step reads from a
+/// ``ByteReader``, the read limit stops it with ``ReadError/readLimitExceeded``.
 ///
 /// - Parameters:
-///   - start: The state of the first step, such as an offset in a file.
-///   - isLast: Returns `true` for the last value to collect.
-///   - next: Reads the value at a state and returns it with the next state. It returns `nil` if
-///     there are no more values.
+///   - start: The state for the first step, such as the offset of the first value.
+///   - isLast: A closure that returns `true` for the last value to collect. The result includes
+///     that value. By default the function collects all values.
+///   - next: A closure that gets the current state, and returns the value there and the state for
+///     the next step. It returns `nil` if there are no more values.
 /// - Returns: The values in order, or the first failure.
 @inlinable
 public func unfold<State, Value, Failure: Error>(
-    from start: State, until isLast: (Value) -> Bool = { _ in false },
-    _ next: (State) -> Result<(value: Value, next: State)?, Failure>
+    from start: State, until isLast: (_ value: Value) -> Bool = { _ in false },
+    _ next: (_ state: State) -> Result<(value: Value, next: State)?, Failure>
 ) -> Result<[Value], Failure> {
     var values: [Value] = []
     var state = start

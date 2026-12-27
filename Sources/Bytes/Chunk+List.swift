@@ -1,4 +1,3 @@
-import FP
 import Foundation
 
 extension [Chunk] {
@@ -19,7 +18,7 @@ extension [Chunk] {
     public func list(ofType type: ChunkName) -> Result<[Chunk]?, ReadError> {
         filter { $0.name == "LIST" }
             .firstValue { list in
-                list.content.read(at: 0, upTo: 4).map { $0.name(at: 0) == type ? list : nil }
+                list.content.decode(at: 0, upTo: 4) { $0.name(at: 0) == type ? list : nil }
             }
             .mapFound { list in list.content.chunks(layout: .riff, from: 4) }
     }
@@ -36,7 +35,7 @@ extension [Chunk] {
     public func text(of name: ChunkName) -> Result<String?, ReadError> {
         firstValue { chunk in
             chunk.name == name
-                ? chunk.content.readAll().map {
+                ? chunk.content.decode(at: 0, upTo: chunk.content.size) {
                     $0.text(encoding: .utf8) ?? $0.text(encoding: .latin1)
                 }
                 : .success(nil)

@@ -42,7 +42,7 @@ jobs:
           swift-version: "6.4"
 
       - name: Lint
-        run: swift format lint --strict --recursive Sources Tests Benchmarks/Sources Benchmarks/Benchmarks
+        run: swift format lint --strict --recursive Sources Tests Benchmarks/Benchmarks
 
   test-macos:
     name: Run macOS Tests

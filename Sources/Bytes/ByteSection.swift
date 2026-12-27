@@ -13,7 +13,7 @@ import Foundation
 /// let width = withFile { reader in
 ///     ByteSection(reader)
 ///         .chunk(named: "IHDR", layout: .png, from: 8)
-///         .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
+///         .mapFound { header in header.integer(UInt32.self, at: 0, order: .bigEndian) }
 /// }
 /// ```
 ///
@@ -46,19 +46,15 @@ public struct ByteSection {
     ///   - count: The number of bytes to read.
     /// - Returns: The bytes, or ``ReadError/damaged`` if a part of the range is outside the
     ///   section.
-    public func read(at offset: Int, count: Int) -> Result<Data, ReadError> {
-        // The sum of the offset and the count can overflow, so compare without it
-        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
-            return .failure(.damaged)
-        }
-        return reader.read(at: start + offset, count: count)
+    public func read(at offset: Int, count: Int) -> Result<[UInt8], ReadError> {
+        view(at: offset, count: count).map(\.array)
     }
 
     /// Reads exactly `count` bytes, and passes them to a closure that does not keep them.
     ///
     /// See ``ByteReader/withBytes(at:count:buffer:_:)``.
     func withBytes<Value>(
-        at offset: Int, count: Int, buffer: inout Data, _ body: (UnsafeRawBufferPointer) -> Value
+        at offset: Int, count: Int, buffer: inout [UInt8], _ body: (_ bytes: RawSpan) -> Value
     ) -> Result<Value, ReadError> {
         guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
             return .failure(.damaged)
@@ -73,8 +69,30 @@ public struct ByteSection {
     ///   - count: The largest number of bytes to read.
     /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
     ///   fewer than `count` bytes if the section ends first.
-    public func read(at offset: Int, upTo count: Int) -> Result<Data, ReadError> {
+    public func read(at offset: Int, upTo count: Int) -> Result<[UInt8], ReadError> {
         read(at: offset, count: min(count, self.count(from: offset)))
+    }
+
+    /// Reads up to `count` bytes for code in this library that does not pass them on.
+    ///
+    /// This does not copy bytes that are in memory.
+    ///
+    /// - Parameter isScan: A Boolean value that is `true` for a read that costs as much as a scan.
+    @usableFromInline
+    func view(
+        at offset: Int, upTo count: Int, isScan: Bool = false
+    ) -> Result<BytesView, ReadError> {
+        view(at: offset, count: min(count, self.count(from: offset)), isScan: isScan)
+    }
+
+    /// Reads exactly `count` bytes for code in this library that does not pass them on.
+    @usableFromInline
+    func view(at offset: Int, count: Int, isScan: Bool = false) -> Result<BytesView, ReadError> {
+        // The sum of the offset and the count can overflow, so compare without it
+        guard offset >= 0, count >= 0, offset <= size, count <= size - offset else {
+            return .failure(.damaged)
+        }
+        return reader.view(at: start + offset, count: count, isScan: isScan)
     }
 
     /// Reads up to `count` bytes that you look at once and do not keep.
@@ -87,10 +105,8 @@ public struct ByteSection {
     ///   - count: The largest number of bytes to read.
     /// - Returns: The bytes, or ``ReadError/damaged`` if `offset` is outside the section. There are
     ///   fewer than `count` bytes if the section ends first.
-    public func scan(at offset: Int, upTo count: Int) -> Result<Data, ReadError> {
-        section(from: offset).flatMap { rest in
-            reader.scan(at: start + offset, count: min(count, rest.size))
-        }
+    public func scan(at offset: Int, upTo count: Int) -> Result<[UInt8], ReadError> {
+        view(at: offset, upTo: count, isScan: true).map(\.array)
     }
 
     /// Reads up to `count` bytes, and makes a value from them.
@@ -101,8 +117,8 @@ public struct ByteSection {
     /// ```swift
     /// // The width and the height of a PNG image are next to each other
     /// let size = header.decode(at: 0, upTo: 8) { bytes in
-    ///     (width: bytes.integer(UInt32.self, at: 0, order: .big),
-    ///      height: bytes.integer(UInt32.self, at: 4, order: .big))
+    ///     (width: bytes.integer(UInt32.self, at: 0, order: .bigEndian),
+    ///      height: bytes.integer(UInt32.self, at: 4, order: .bigEndian))
     /// }
     /// ```
     ///
@@ -117,8 +133,8 @@ public struct ByteSection {
     public func decode<Value>(
         at offset: Int, upTo count: Int, _ body: (_ bytes: RawSpan) -> Value
     ) -> Result<Value, ReadError> {
-        switch read(at: offset, upTo: count) {
-            case .success(let bytes): .success(body(bytes.bytes))
+        switch view(at: offset, upTo: count) {
+            case .success(let view): .success(view.withSpan(body))
             case .failure(let error): .failure(error)
         }
     }
@@ -127,7 +143,7 @@ public struct ByteSection {
     ///
     /// The cost of the read depends on the size of the section, so a large section can go over the
     /// read limit.
-    public func readAll() -> Result<Data, ReadError> {
+    public func readAll() -> Result<[UInt8], ReadError> {
         read(at: 0, count: size)
     }
 
@@ -144,7 +160,7 @@ public struct ByteSection {
     /// Reads one unsigned integer.
     ///
     /// ```swift
-    /// let width = header.integer(UInt32.self, at: 0, order: .big)
+    /// let width = header.integer(UInt32.self, at: 0, order: .bigEndian)
     /// ```
     ///
     /// To read several integers that are next to each other, use ``decode(at:upTo:_:)``. One read
@@ -153,17 +169,17 @@ public struct ByteSection {
     /// - Parameters:
     ///   - type: The type of the integer, which also sets the number of bytes to read.
     ///   - offset: The offset of the first byte in the section.
-    ///   - order: The order of the bytes.
+    ///   - order: The order of the bytes. In `.bigEndian`, the most significant byte comes first.
     /// - Returns: The integer, or ``ReadError/damaged`` if a part of it is outside the section.
     @inlinable
-    public func integer<Value: FixedWidthInteger & UnsignedInteger & BitwiseCopyable>(
+    public func integer<Value: FixedWidthInteger & UnsignedInteger & ConvertibleFromBytes>(
         _ type: Value.Type, at offset: Int, order: ByteOrder
     ) -> Result<Value, ReadError> {
         // A switch, because the compiler does not specialize `flatMap` here
-        switch read(at: offset, count: Value.bitWidth / 8) {
+        switch view(at: offset, count: Value.bitWidth / 8) {
             case .failure(let error): return .failure(error)
-            case .success(let bytes):
-                guard let value = bytes.integer(type, at: 0, order: order) else {
+            case .success(let view):
+                guard let value = view.withSpan({ $0.integer(type, at: 0, order: order) }) else {
                     return .failure(.damaged)
                 }
                 return .success(value)

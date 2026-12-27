@@ -21,9 +21,9 @@ struct SearchProperties {
     /// A reader that copies each read, as the reader of a file does. A search in it uses the same
     /// memory for all its windows.
     static func file(_ contents: [UInt8]) -> ByteReader {
-        ByteReader(size: contents.count) { buffer, offset in
-            buffer.copyBytes(from: contents[offset..<offset + buffer.count])
-            return .success(buffer.count)
+        ByteReader(size: contents.count) { bytes, offset in
+            while !bytes.isFull { bytes.append(contents[offset + bytes.count]) }
+            return .success(())
         }
     }
 

@@ -45,6 +45,27 @@ struct SearchTests {
         #expect(part.firstOffset(of: Array(repeating: 0, count: 75)) == .success(nil))
     }
 
+    @Test(
+        "A search for a very long pattern costs about the size of the section",
+        arguments: [1_000, 40_000, 65_536, 65_537, 100_000, 1_000_000])
+    func longPatterns(count: Int) {
+        let size = 1_000_000
+        let pattern = [2] + [UInt8](repeating: 1, count: count - 1)
+        // Two windows share almost the length of the pattern, so the cost is at most twice the size
+        let limit = 2 * size + 2 * 65_536
+        let empty = { ByteSection(ByteReader(Data(count: size), limit: limit)) }
+        #expect(empty().firstOffset(of: pattern) == .success(nil))
+        #expect(empty().lastOffset(of: pattern) == .success(nil))
+
+        let start = (size - count) / 2
+        let bytes = Data(count: start) + pattern + Data(count: size - count - start)
+        #expect(
+            ByteSection(ByteReader(bytes, limit: limit)).firstOffset(of: pattern) == .success(start)
+        )
+        #expect(
+            ByteSection(ByteReader(bytes, limit: limit)).lastOffset(of: pattern) == .success(start))
+    }
+
     @Test("A search stops at its match, and fails if it reads more than the limit")
     func limits() {
         let limit = 2 * 65_536

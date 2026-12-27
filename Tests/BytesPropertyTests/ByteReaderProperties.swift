@@ -99,7 +99,7 @@ struct ByteReaderProperties {
                     try tc.event("over the limit")
                 } else {
                     let end = read.offset + read.count
-                    #expect(result.map(Array.init) == .success(Array(contents[read.offset..<end])))
+                    #expect(result == .success(Array(contents[read.offset..<end])))
                     left -= cost
                     try tc.event("read")
                     if isScan, read.count > cost { try tc.event("scanned") }
@@ -120,9 +120,9 @@ struct ByteReaderProperties {
             let limit = try tc.draw(Self.limits, named: "limit")
             let reads = try tc.draw(Self.reads(size: contents.count), named: "reads")
 
-            let memory = ByteReader(Data(contents), limit: limit)
+            let memory = ByteReader(contents, limit: limit)
             let expected = reads.map { memory.read(at: $0.offset, count: $0.count) }
-            var results: [Result<Data, ReadError>] = []
+            var results: [Result<[UInt8], ReadError>] = []
             try withTemporaryDirectory { directory in
                 let file = directory.appending(path: "contents")
                 try Data(contents).write(to: file)
@@ -137,7 +137,7 @@ struct ByteReaderProperties {
             #expect(results == expected)
             for (read, result) in zip(reads, results) {
                 switch result {
-                    case .success(let data) where read.offset > 0 && !data.isEmpty:
+                    case .success(let bytes) where read.offset > 0 && !bytes.isEmpty:
                         try tc.event("read past the start")
                     case .success: break
                     case .failure: try tc.event("failed")

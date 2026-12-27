@@ -1,6 +1,3 @@
-import FP
-import Foundation
-
 /// A part of a file that has a name and a length.
 ///
 /// Many media formats are a sequence of such parts. PNG and RIFF call them chunks, MP4 calls them
@@ -29,6 +26,11 @@ public enum ChunkLayout: Sendable {
     /// A program that is interrupted during a recording cannot write the correct length. If the
     /// last chunk is longer than the section, its content ends where the section ends. If a `data`
     /// chunk has a length of zero and no chunk follows it, it contains the rest of the section.
+    ///
+    /// To find out if a chunk follows, the library looks at the next four bytes. If they are all
+    /// visible ASCII characters or spaces, they are the name of a chunk. So in the rare case that
+    /// the sound starts with such bytes, the `data` chunk is empty. It is also empty if fewer than
+    /// four bytes are left.
     case riff
     /// The layout of IFF files, such as AIFF.
     ///
@@ -150,14 +152,25 @@ extension ByteSection {
     private func chunk(_ layout: ChunkLayout, at offset: Int) -> Result<
         (value: Chunk, next: Int), ReadError
     > {
-        decode(at: offset, upTo: 16) { ChunkExtent($0, layout, available: size - offset) }
-            .flatMap { .fromOptional($0, error: .damaged) }
-            .bind { extent in section(at: offset + extent.header, count: extent.content) }
-            .map { extent, content in
+        // Two switches, because the compiler does not specialize a chain of `Result` functions here,
+        // and a file can have very many chunks
+        let header = decode(at: offset, upTo: 16) {
+            ChunkExtent($0, layout, available: size - offset)
+        }
+        let extent: ChunkExtent
+        switch header {
+            case .success(let value?): extent = value
+            case .success(nil): return .failure(.damaged)
+            case .failure(let error): return .failure(error)
+        }
+        switch section(at: offset + extent.header, count: extent.content) {
+            case .success(let content):
+                let end = offset + extent.header + extent.content
                 // A file can end without the last padding byte or checksum
-                let end = offset + extent.header + extent.content + extent.trailer
-                return (Chunk(name: extent.name, content: content), end)
-            }
+                let next = end + min(extent.trailer, size - end)
+                return .success((Chunk(name: extent.name, content: content), next))
+            case .failure(let error): return .failure(error)
+        }
     }
 }
 
@@ -183,8 +196,8 @@ private struct ChunkExtent {
             }
         let order: ByteOrder =
             switch layout {
-                case .riff: .little
-                case .iso, .iff, .png: .big
+                case .riff: .littleEndian
+                case .iso, .iff, .png: .bigEndian
             }
         guard let name = bytes.name(at: isLengthFirst ? 4 : 0),
             let length = bytes.integer(UInt32.self, at: isLengthFirst ? 0 : 4, order: order)
@@ -214,7 +227,7 @@ private struct ChunkExtent {
                 case 1:
                     header = 16
                     guard
-                        let long = bytes.integer(UInt64.self, at: 8, order: .big).flatMap(
+                        let long = bytes.integer(UInt64.self, at: 8, order: .bigEndian).flatMap(
                             Int.init(exactly:)), long >= header
                     else {
                         return nil
@@ -244,18 +257,6 @@ extension RawSpan {
     /// - Returns: The name, or `nil` if fewer than four bytes are left at `offset`.
     @inlinable
     public func name(at offset: Int) -> ChunkName? {
-        integer(UInt32.self, at: offset, order: .big).map(ChunkName.init(code:))
-    }
-}
-
-extension Data {
-    /// Returns the chunk name at `offset`.
-    ///
-    /// - Parameter offset: The offset of the first byte of the name. It counts from the first byte
-    ///   of the data, even if the data is a slice.
-    /// - Returns: The name, or `nil` if fewer than four bytes are left at `offset`.
-    @inlinable
-    public func name(at offset: Int) -> ChunkName? {
-        integer(UInt32.self, at: offset, order: .big).map(ChunkName.init(code:))
+        integer(UInt32.self, at: offset, order: .bigEndian).map(ChunkName.init(code:))
     }
 }

@@ -9,7 +9,8 @@
 
 ### Reading from another source
 
-- ``init(_:limit:)``
+- ``init(_:limit:)-([UInt8],_)``
+- ``init(_:limit:)-(Data,_)``
 - ``init(size:limit:windowSize:fill:)``
 
 ### Reading bytes

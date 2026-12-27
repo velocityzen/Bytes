@@ -21,10 +21,10 @@ extension ByteReader {
     ///
     /// Each call opens the file again and starts with the full read limit. If the path is a
     /// symbolic link, the bracket opens the file that the link points to. A folder, a named pipe or
-    /// a device fails with ``ReadError/unreadable(_:)``.
+    /// a device fails with ``ReadError/unreadable(_:code:)``.
     ///
     /// - Important: Do not use the reader or its sections after your closure returns, because the
-    ///   file is then closed.
+    ///   file is then closed. Each read fails with ``ReadError/unreadable(_:code:)``.
     ///
     /// - Parameters:
     ///   - path: The path of the file.
@@ -50,7 +50,7 @@ extension ByteReader {
             },
             // Nothing was written, so a failure to close the file loses no data
             dispose: { reader in
-                _ = reader.openDescriptor.map(close)
+                reader.closeFile()
                 return .success(())
             }
         )
@@ -64,13 +64,13 @@ extension ByteReader {
     /// - Parameters:
     ///   - descriptor: The descriptor of a file that is open for reading.
     ///   - limit: The total cost of the reads that the reader permits, in bytes.
-    /// - Returns: A reader, or ``ReadError/unreadable(_:)`` if the descriptor does not belong to an
+    /// - Returns: A reader, or ``ReadError/unreadable(_:code:)`` if the descriptor does not belong to an
     ///   open file. A folder, a pipe or a device is not a file.
     public static func file(
         descriptor: Int32, limit: Int = defaultLimit
     ) -> Result<ByteReader, ReadError> {
         var info = stat()
-        guard fstat(descriptor, &info) == 0 else {
+        guard unsafe fstat(descriptor, &info) == 0 else {
             return .failure(unreadable(errno))
         }
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
@@ -82,52 +82,55 @@ extension ByteReader {
         }
         return .success(
             ByteReader(
-                size: size, limit: limit, windowSize: windowSize
-            ) { buffer, offset in
-                read(from: descriptor, at: offset, into: buffer)
-            })
+                size: size, limit: limit, windowSize: windowSize,
+                source: { bytes, offset, _ in
+                    read(from: descriptor, at: offset, into: &bytes)
+                }))
     }
 
     /// Opens a file for reading and returns its descriptor.
     private static func openFile(at path: String) -> Result<Int32, ReadError> {
-        // Without O_NONBLOCK, opening a named pipe waits until a program writes to it
-        let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        let result = path.withCString { text in
+            // Without O_NONBLOCK, opening a named pipe waits until a program writes to it
+            unsafe strlen(text) == path.utf8.count
+                ? open(text, O_RDONLY | O_CLOEXEC | O_NONBLOCK) : nil
+        }
+        // For the system the path ends at the first NUL, so it would open a different file
+        guard let descriptor = result else {
+            return .failure(.unreadable("its path contains a NUL character"))
+        }
         return descriptor >= 0 ? .success(descriptor) : .failure(unreadable(errno))
     }
 
-    /// Fills a buffer with the bytes of an open file, starting at an offset.
-    ///
-    /// - Returns: The number of bytes that were read. It is less than the size of the buffer only
-    ///   if the file ends first.
+    /// Appends bytes of an open file, starting at an offset, until the span is full or the file
+    /// ends.
     private static func read(
-        from descriptor: Int32, at offset: Int, into buffer: UnsafeMutableRawBufferPointer
-    ) -> Result<Int, ReadError> {
-        guard let start = buffer.baseAddress else {
-            return .success(0)
-        }
-        var filled = 0
-        while filled < buffer.count {
-            let count = pread(
-                descriptor, start + filled, buffer.count - filled, off_t(offset + filled))
-            if count > 0 {
-                filled += count
-            } else if count == 0 {
-                break
-            } else if errno != EINTR {
-                return .failure(unreadable(errno))
+        from descriptor: Int32, at offset: Int, into bytes: inout OutputSpan<UInt8>
+    ) -> Result<Void, ReadError> {
+        unsafe bytes.withUnsafeMutableBufferPointer { buffer, filled in
+            while filled < buffer.count {
+                let free = unsafe UnsafeMutableBufferPointer(rebasing: buffer[filled...])
+                let count = unsafe pread(
+                    descriptor, free.baseAddress, free.count, off_t(offset + filled))
+                if count > 0 {
+                    filled += count
+                } else if count == 0 {
+                    break
+                } else if errno != EINTR {
+                    return .failure(unreadable(errno))
+                }
             }
+            return .success(())
         }
-        return .success(filled)
     }
 
     /// Returns an error that describes a system error code in words.
-    private static func unreadable(_ code: Int32) -> ReadError {
-        switch code {
-            case ENOENT: .unreadable("no such file or directory")
-            case EACCES, EPERM: .unreadable("permission denied")
-            default:
-                .unreadable(
-                    POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO).localizedDescription)
+    private static func unreadable(_ number: Int32) -> ReadError {
+        let code = POSIXErrorCode(rawValue: number)
+        return switch code {
+            case .ENOENT: .unreadable("no such file or directory", code: code)
+            case .EACCES, .EPERM: .unreadable("permission denied", code: code)
+            default: .unreadable(POSIXError(code ?? .EIO).localizedDescription, code: code)
         }
     }
 }

@@ -24,7 +24,7 @@ struct JoinedSectionsProperties {
             let whole = pieces.flatMap { file[$0] }
 
             let limit = 100 * ByteReader.minimumCost
-            let reader = ByteReader(Data(file), limit: limit)
+            let reader = ByteReader(file, limit: limit)
             let joined = try ByteSection.joined(
                 pieces.map {
                     try ByteSection(reader).section(at: $0.lowerBound, count: $0.count).get()
@@ -32,7 +32,7 @@ struct JoinedSectionsProperties {
             ).get()
             #expect(joined.size == whole.count)
 
-            let reference = ByteSection(ByteReader(Data(whole)))
+            let reference = ByteSection(ByteReader(whole))
             let place = Gen<Int>.int(in: -1...(whole.count + 1))
             let offset = try tc.draw(place, named: "offset")
             let count = try tc.draw(place, named: "count")

@@ -8,14 +8,18 @@ extension ByteSection {
     /// section lets you read the value as if its bytes were in one place.
     ///
     /// Joining sections reads nothing from the file. Later reads take bytes only from the pieces
-    /// that they need, and they count against the read limits of those pieces.
+    /// that they need, and they count against the read limits of those pieces. A scan costs less
+    /// than a read here too.
     ///
     /// - Parameter sections: The pieces, in the order in which they belong together.
     /// - Returns: The joined section, or ``ReadError/damaged`` if its size is too large for `Int`.
     ///   This can happen if a hostile file uses one large piece many times.
     public static func joined(_ sections: [ByteSection]) -> Result<ByteSection, ReadError> {
         Result.fromOptional(JoinedSections(sections), error: .damaged).map { pieces in
-            ByteSection(ByteReader(size: pieces.size, fill: pieces.read(into:at:)))
+            ByteSection(
+                ByteReader(
+                    size: pieces.size, limit: .max, windowSize: 0,
+                    source: pieces.append(to:at:isScan:)))
         }
     }
 }
@@ -47,28 +51,20 @@ private struct JoinedSections {
         self.size = end
     }
 
-    /// Fills a buffer with the bytes at an offset, from as many pieces as necessary.
-    ///
-    /// - Returns: The number of bytes that were read.
-    func read(into buffer: UnsafeMutableRawBufferPointer, at offset: Int) -> Result<
-        Int, ReadError
-    > {
-        var filled = 0
+    /// Appends the bytes at an offset until the span is full, from as many pieces as necessary.
+    func append(
+        to bytes: inout OutputSpan<UInt8>, at offset: Int, isScan: Bool
+    ) -> Result<Void, ReadError> {
         var index = self.index(at: offset)
-        while filled < buffer.count, sections.indices.contains(index) {
-            let start = offset + filled - starts[index]
-            switch sections[index].read(at: start, upTo: buffer.count - filled) {
+        while !bytes.isFull, sections.indices.contains(index) {
+            let start = offset + bytes.count - starts[index]
+            switch sections[index].view(at: start, upTo: bytes.freeCapacity, isScan: isScan) {
                 case .failure(let error): return .failure(error)
-                case .success(let data):
-                    data.withUnsafeBytes { bytes in
-                        UnsafeMutableRawBufferPointer(rebasing: buffer[filled...])
-                            .copyMemory(from: bytes)
-                    }
-                    filled += data.count
+                case .success(let view): view.withSpan { bytes.append(copying: $0) }
             }
             index += 1
         }
-        return .success(filled)
+        return .success(())
     }
 
     /// Returns the index of the piece that contains `offset`.

@@ -11,8 +11,16 @@ import Foundation
 public enum ReadError: Error, Sendable, Equatable, LocalizedError {
     /// The system cannot open or read the file.
     ///
-    /// The associated value is the reason in words, such as `permission denied`.
-    case unreadable(String)
+    /// The first value is the reason in words, such as `permission denied`. It is for people, and
+    /// its text can change. To find out in code what happened, use `code`. It is the error code of
+    /// the system, or `nil` if the reason does not come from the system:
+    ///
+    /// ```swift
+    /// if case .failure(.unreadable(_, code: .ENOENT)) = result {
+    ///     print("There is no such file.")
+    /// }
+    /// ```
+    case unreadable(String, code: POSIXErrorCode? = nil)
     /// The file contains an offset, a length or a value that is not valid.
     ///
     /// For example, a chunk is longer than the file that contains it.
@@ -26,7 +34,7 @@ public enum ReadError: Error, Sendable, Equatable, LocalizedError {
     /// A description of the error that reads well after the path of the file.
     public var errorDescription: String? {
         switch self {
-            case .unreadable(let reason): "it could not be read: \(reason)"
+            case .unreadable(let reason, _): "it could not be read: \(reason)"
             case .damaged: "its content is damaged"
             case .readLimitExceeded: "it takes too much reading"
         }

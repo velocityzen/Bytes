@@ -15,9 +15,11 @@ Add the package to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/velocityzen/Bytes", from: "0.3.0")
+    .package(url: "https://github.com/velocityzen/Bytes", .upToNextMinor(from: "0.4.0"))
 ]
 ```
+
+Before version 1.0.0, a new minor version can change the API. With `upToNextMinor`, your package gets only the changes that keep your code working.
 
 Then add the library to your target:
 
@@ -44,14 +46,14 @@ func width(ofPNGAt path: String) -> Result<UInt32?, ReadError> {
     return withFile { reader in
         ByteSection(reader)
             .chunk(named: "IHDR", layout: .png, from: 8)
-            .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
+            .mapFound { header in header.integer(UInt32.self, at: 0, order: .bigEndian) }
     }
 }
 ```
 
 The function returns `nil` if the file has no `IHDR` chunk. `mapFound` runs the next step only if the search finds something.
 
-`ByteReader.file(at:)` returns a `Bracket`. This is a value that you call like a function. It opens the file, runs your closure and closes the file again. Do not use the reader after your closure returns.
+`ByteReader.file(at:)` returns a `Bracket`. This is a value that you call like a function. It opens the file, runs your closure and closes the file again. Do not use the reader after your closure returns, because each read then fails.
 
 `Bracket` comes from [fp-swift-bracket](https://github.com/velocityzen/fp-swift-bracket). If your target enables the compiler feature `MemberImportVisibility`, add that package to your target and `import FPBracket`.
 
@@ -63,10 +65,12 @@ A parser that takes a `ByteSection` works the same way with each of these source
 | --- | --- |
 | A path | `ByteReader.file(at: path)` |
 | A file that you opened | `ByteReader.file(descriptor: descriptor)` |
-| Bytes in memory | `ByteReader(data)` |
+| Bytes in memory | `ByteReader(bytes)`, with `[UInt8]` or `Data` |
 | Your own source | `ByteReader(size:limit:windowSize:fill:)` |
 
 ## Read parts of a section
+
+A read returns the bytes as `[UInt8]`.
 
 | Function | What it does |
 | --- | --- |
@@ -92,13 +96,25 @@ A search reads a small part of the file at a time, so a large file takes no more
 
 ## Decode values
 
-These functions work on `Data`. They return `nil` if the bytes do not contain a valid value.
+The closure of `decode(at:upTo:_:)` gets a `RawSpan`, which is a view of the bytes without a copy. These functions decode its bytes. They return `nil` if the bytes do not contain a valid value.
 
 | Function | What it does |
 | --- | --- |
 | `integer(_:at:order:)` | Decodes an unsigned integer in either byte order |
 | `bigEndianInteger` | Decodes all bytes as one integer |
-| `text(encoding:)` | Decodes text in UTF-8, UTF-16, Latin-1 or Mac OS Roman |
+| `text(encoding:)` | Decodes all bytes as text in UTF-8, UTF-16, Latin-1 or Mac OS Roman |
+| `text(at:count:encoding:)` | Decodes one text field |
+| `name(at:)` | Decodes the name of a chunk |
+| `offset(of:from:)` | Finds a byte |
+
+```swift
+// A TAR header starts with the name of the file, in a field of 100 bytes
+let name = file.decode(at: 0, upTo: 512) { header in
+    header.text(at: 0, count: 100, encoding: .utf8)
+}
+```
+
+To decode bytes that you already have, get a `RawSpan` from them. For an array, use `bytes.span.bytes`. For `Data`, use `data.bytes`.
 
 ## Set the read limit
 

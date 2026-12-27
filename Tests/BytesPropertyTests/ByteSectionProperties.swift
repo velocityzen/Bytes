@@ -73,21 +73,21 @@ struct ByteSectionProperties {
             let read = try read(place, tc)
             let result = place.section.read(at: read.offset, count: read.count)
             let expected = try model.expect(read, in: place, tc)
-            #expect(result.map(Array.init) == expected)
+            #expect(result == expected)
         }
         .rule("read up to") { model, tc in
             let place = try model.place(tc)
             let read = try read(place, tc)
             let result = place.section.read(at: read.offset, upTo: read.count)
             let expected = try model.expect(Model.cut(read, in: place), in: place, tc)
-            #expect(result.map(Array.init) == expected)
+            #expect(result == expected)
         }
         .rule("scan") { model, tc in
             let place = try model.place(tc)
             let read = try read(place, tc)
             let result = place.section.scan(at: read.offset, upTo: read.count)
             let expected = try model.expect(Model.cut(read, in: place), in: place, scan: true, tc)
-            #expect(result.map(Array.init) == expected)
+            #expect(result == expected)
         }
         .rule("decode") { model, tc in
             let place = try model.place(tc)
@@ -101,7 +101,7 @@ struct ByteSectionProperties {
         .rule("integer") { model, tc in
             let place = try model.place(tc)
             let offset = try read(place, tc).offset
-            let result = place.section.integer(UInt32.self, at: offset, order: .big)
+            let result = place.section.integer(UInt32.self, at: offset, order: .bigEndian)
             let expected = try model.expect(Read(offset: offset, count: 4), in: place, tc)
             #expect(result == expected.map { $0.reduce(0) { $0 * 256 + UInt32($1) } })
         }
@@ -110,7 +110,7 @@ struct ByteSectionProperties {
             let result = place.section.readAll()
             let expected = try model.expect(
                 Read(offset: 0, count: place.bytes.count), in: place, tc)
-            #expect(result.map(Array.init) == expected)
+            #expect(result == expected)
         }
         .rule("part") { model, tc in
             let place = try model.place(tc)
@@ -178,16 +178,19 @@ struct ByteSectionProperties {
         ) { tc in
             let bytes = try tc.draw(ByteReaderProperties.contents, named: "bytes")
             let limit = try tc.draw(Self.limits, named: "limit")
-            // The source is memory, or a closure that reads ahead as a file does
+            // The source is an array, `Data`, or a closure that reads ahead as a file does
+            let isData = try tc.draw(.bool(), named: "is data")
             let window = try tc.draw(.optional(.element(of: [0, 8, 4_096])), named: "window")
             let reader =
                 window.map { window in
                     ByteReader(size: bytes.count, limit: limit, windowSize: window) {
-                        buffer, offset in
-                        buffer.copyBytes(from: bytes[offset..<offset + buffer.count])
-                        return .success(buffer.count)
+                        span, offset in
+                        while !span.isFull { span.append(bytes[offset + span.count]) }
+                        return .success(())
                     }
-                } ?? ByteReader(Data(bytes), limit: limit)
+                }
+                ?? (isData
+                    ? ByteReader(Data(bytes), limit: limit) : ByteReader(bytes, limit: limit))
             try Self.machine.run(tc, from: Model(reader, bytes: bytes, limit: limit))
         }
     }

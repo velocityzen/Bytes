@@ -24,7 +24,7 @@ let withFile = ByteReader.file(at: "photo.png")
 let width = withFile { reader in
     ByteSection(reader)
         .chunk(named: "IHDR", layout: .png, from: 8)
-        .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
+        .mapFound { header in header.integer(UInt32.self, at: 0, order: .bigEndian) }
 }
 ```
 
@@ -56,15 +56,12 @@ Each function that reads returns a `Result`, so you can join steps into one chai
 
 ### Decoding values
 
-- ``Foundation/Data/integer(_:at:order:)``
-- ``Foundation/Data/bigEndianInteger``
-- ``Foundation/Data/text(encoding:)``
-- ``Foundation/Data/name(at:)``
-- ``Foundation/Data/bytes(at:count:)``
 - ``Swift/RawSpan/integer(_:at:order:)``
+- ``Swift/RawSpan/bigEndianInteger``
+- ``Swift/RawSpan/text(encoding:)``
+- ``Swift/RawSpan/text(at:count:encoding:)``
 - ``Swift/RawSpan/name(at:)``
-- ``Swift/UnsafeRawBufferPointer/offset(of:from:)``
-- ``ByteOrder``
+- ``Swift/RawSpan/offset(of:from:)``
 - ``TextEncoding``
 
 ### Combining steps

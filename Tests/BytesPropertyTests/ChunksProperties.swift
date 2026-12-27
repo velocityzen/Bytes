@@ -24,7 +24,7 @@ struct ChunksProperties {
 
     static func number(_ value: Int, _ width: Int, _ order: ByteOrder) -> [UInt8] {
         let bytes = (0..<width).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) }
-        return order == .little ? bytes : bytes.reversed()
+        return order == .littleEndian ? bytes : bytes.reversed()
     }
 
     static func write(_ part: Part, _ layout: ChunkLayout, isLast: Bool, isOpen: Bool) -> [UInt8] {
@@ -33,11 +33,11 @@ struct ChunksProperties {
         return switch layout {
             case .iso where isLast && isOpen: [0, 0, 0, 0] + name + part.content
             case .iso where part.isLong:
-                [0, 0, 0, 1] + name + number(count + 16, 8, .big) + part.content
-            case .iso: number(count + 8, 4, .big) + name + part.content
-            case .png: number(count, 4, .big) + name + part.content + [1, 2, 3, 4]
+                [0, 0, 0, 1] + name + number(count + 16, 8, .bigEndian) + part.content
+            case .iso: number(count + 8, 4, .bigEndian) + name + part.content
+            case .png: number(count, 4, .bigEndian) + name + part.content + [1, 2, 3, 4]
             case .riff, .iff:
-                name + number(count, 4, layout == .riff ? .little : .big) + part.content
+                name + number(count, 4, layout == .riff ? .littleEndian : .bigEndian) + part.content
                     // The last chunk can lack its filling
                     + (count % 2 == 1 && !(isLast && isOpen) ? [0] : [])
         }
@@ -70,19 +70,19 @@ struct ChunksProperties {
             let bytes =
                 [UInt8](repeating: 5, count: start) + written.dropLast(cut)
                 + Array(repeating: 0, count: filling)
-            let file = ByteSection(ByteReader(Data(bytes)))
+            let file = ByteSection(ByteReader(bytes))
 
             let chunks = try file.chunks(layout: layout, from: start).get()
             #expect(chunks.map(\.name.text) == parts.map(\.name))
             let contents =
                 parts.dropLast().map(\.content) + (parts.isEmpty ? [] : [last.dropLast(cut)])
-            #expect(try chunks.map { try Array($0.content.readAll().get()) } == contents)
+            #expect(try chunks.map { try $0.content.readAll().get() } == contents)
 
             let wanted = try tc.draw(.element(of: ["moov", "©nam", "none"]), named: "wanted")
             let name = try #require(ChunkName(wanted))
             let found = try file.chunk(named: name, layout: layout, from: start).get()
             #expect(
-                try found.map { try Array($0.readAll().get()) }
+                try found.map { try $0.readAll().get() }
                     == zip(parts, contents).first { $0.0.name == wanted }?.1)
 
             try tc.event(found == nil ? "not found" : "found")
@@ -109,11 +109,11 @@ struct ChunksProperties {
         let name = Gen<String>.element(of: ["moov", "data", "\u{A9}nam", "a\0b\u{FF}"])
         let longLength = Gen<Int>.element(of: [0, 15, 16, 17, 20, 24, .max, .min, -1])
         let content = Gen<[UInt8]>.oneOf(
-            .bytes(count: 0...12), longLength.map { number($0, 8, .big) + [1, 2, 3, 4] })
+            .bytes(count: 0...12), longLength.map { number($0, 8, .bigEndian) + [1, 2, 3, 4] })
         let isNameFirst = layout == .riff || layout == .iff
         let intact = part.map { write($0, layout, isLast: false, isOpen: false) }
         let damaged: Gen<[UInt8]> = Hegel.zip(length, name, content).map { length, name, content in
-            let length = number(length, 4, layout == .riff ? .little : .big)
+            let length = number(length, 4, layout == .riff ? .littleEndian : .bigEndian)
             let name = name.unicodeScalars.map { UInt8($0.value) }
             return (isNameFirst ? name + length : length + name) + content
         }
@@ -213,7 +213,7 @@ struct ChunksProperties {
                 named: "start")
             let wanted = try tc.draw(.element(of: ["moov", "data", "©nam"]), named: "wanted")
 
-            let file = ByteSection(ByteReader(Data(bytes)))
+            let file = ByteSection(ByteReader(bytes))
             let expected = Self.reference(bytes, layout, from: start)
             let match = expected.chunks.firstIndex { $0.name == wanted }
 
@@ -223,7 +223,7 @@ struct ChunksProperties {
                     #expect(!expected.isDamaged)
                     #expect(chunks.map(\.name.text) == expected.chunks.map(\.name))
                     #expect(
-                        try chunks.map { try Array($0.content.readAll().get()) }
+                        try chunks.map { try $0.content.readAll().get() }
                             == expected.chunks.map(\.content))
                 case .failure(let error):
                     #expect(expected.isDamaged)
@@ -237,7 +237,7 @@ struct ChunksProperties {
                 // Damage after the chunk does not matter, because nothing reads it
                 #expect(try until.get().count == match + 1)
                 #expect(
-                    try found.get().map { try Array($0.readAll().get()) }
+                    try found.get().map { try $0.readAll().get() }
                         == expected.chunks[match].content)
                 if expected.isDamaged { try tc.event("found before the damage") }
             } else {

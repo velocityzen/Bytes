@@ -5,11 +5,11 @@
 /// before each name contains its length:
 ///
 /// ```swift
-/// let names = unfold(from: 0) { offset -> Result<(value: Data, next: Int)?, ReadError> in
+/// let names = unfold(from: 0) { offset -> Result<(value: [UInt8], next: Int)?, ReadError> in
 ///     guard offset < section.size else {
 ///         return .success(nil)
 ///     }
-///     return section.integer(UInt8.self, at: offset, order: .big).flatMap { length in
+///     return section.integer(UInt8.self, at: offset, order: .bigEndian).flatMap { length in
 ///         section.read(at: offset + 1, count: Int(length)).map { name in
 ///             (value: name, next: offset + 1 + name.count)
 ///         }

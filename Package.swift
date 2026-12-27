@@ -7,6 +7,9 @@ let settings: [SwiftSetting] = [
     .enableUpcomingFeature("NonisolatedNonsendingByDefault")
 ]
 
+/// In the library, the compiler warns about each use of unsafe code that has no `unsafe` mark.
+let librarySettings = settings + [.strictMemorySafety()]
+
 let package = Package(
     name: "Bytes",
     platforms: [
@@ -28,7 +31,7 @@ let package = Package(
                 .product(name: "FP", package: "fp-swift"),
                 .product(name: "FPBracket", package: "fp-swift-bracket"),
             ],
-            swiftSettings: settings
+            swiftSettings: librarySettings
         ),
         .testTarget(
             name: "BytesTests",

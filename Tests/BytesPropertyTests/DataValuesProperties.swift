@@ -31,7 +31,7 @@ struct DataValuesProperties {
             return nil
         }
         let ordered = places.map { bytes[$0.partialValue] }
-        return (order == .big ? ordered : ordered.reversed())
+        return (order == .bigEndian ? ordered : ordered.reversed())
             .reduce(0) { $0 * 256 + UInt64($1) }
     }
 
@@ -44,15 +44,19 @@ struct DataValuesProperties {
             let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
             let offset = try tc.draw(Self.offsets(size: bytes.count), named: "offset")
             let width = try tc.draw(.element(of: [1, 2, 4, 8]), named: "width")
-            let order = try tc.draw(.element(of: [ByteOrder.big, .little]), named: "order")
+            let order = try tc.draw(
+                .element(of: [ByteOrder.bigEndian, .littleEndian]), named: "order")
 
             let data = Self.slice(bytes, skipping: skipped)
             let value: UInt64? =
                 switch width {
-                    case 1: data.integer(UInt8.self, at: offset, order: order).map(UInt64.init)
-                    case 2: data.integer(UInt16.self, at: offset, order: order).map(UInt64.init)
-                    case 4: data.integer(UInt32.self, at: offset, order: order).map(UInt64.init)
-                    default: data.integer(UInt64.self, at: offset, order: order)
+                    case 1:
+                        data.bytes.integer(UInt8.self, at: offset, order: order).map(UInt64.init)
+                    case 2:
+                        data.bytes.integer(UInt16.self, at: offset, order: order).map(UInt64.init)
+                    case 4:
+                        data.bytes.integer(UInt32.self, at: offset, order: order).map(UInt64.init)
+                    default: data.bytes.integer(UInt64.self, at: offset, order: order)
                 }
             #expect(value == Self.reference(bytes, at: offset, width: width, order))
 
@@ -66,26 +70,6 @@ struct DataValuesProperties {
         }
     }
 
-    /// A range of the data is its bytes, and nil exactly when a part of it is outside.
-    @Test(.hegel(testCases: 2_000))
-    func rangesAreTheirBytes() throws {
-        try property(reaching: ["inside", "outside", "in a slice"]) { tc in
-            let bytes = try tc.draw(.bytes(count: 0...20), named: "bytes")
-            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
-            let read = try tc.draw(ByteReaderProperties.read(size: bytes.count), named: "read")
-
-            let data = Self.slice(bytes, skipping: skipped)
-            let range = data.bytes(at: read.offset, count: read.count)
-            let isInside = ByteReaderProperties.isInside(read, size: bytes.count)
-            #expect(
-                range.map(Array.init)
-                    == (isInside ? Array(bytes[read.offset..<read.offset + read.count]) : nil))
-
-            try tc.event(isInside ? "inside" : "outside")
-            if isInside, skipped > 0, read.count > 0 { try tc.event("in a slice") }
-        }
-    }
-
     /// One to eight bytes are one big-endian integer, and nil if it is too large for `Int`.
     /// Differential: the standard library reads the same bytes as hexadecimal digits.
     @Test(.hegel(testCases: 2_000))
@@ -96,7 +80,7 @@ struct DataValuesProperties {
 
             let digits = bytes.map { String($0 >> 4, radix: 16) + String($0 & 0xF, radix: 16) }
             let expected = bytes.count > 8 ? nil : Int(digits.joined(), radix: 16)
-            #expect(Self.slice(bytes, skipping: skipped).bigEndianInteger == expected)
+            #expect(Self.slice(bytes, skipping: skipped).bytes.bigEndianInteger == expected)
 
             if expected != nil {
                 try tc.event("fits")
@@ -108,7 +92,7 @@ struct DataValuesProperties {
     }
 
     static let encodings: Gen<TextEncoding> = .element(of: [
-        .utf8, .latin1, .macRoman, .utf16(.big), .utf16(.little),
+        .utf8, .latin1, .macRoman, .utf16(.bigEndian), .utf16(.littleEndian),
     ])
 
     static func encode(_ text: String, _ encoding: TextEncoding) -> [UInt8] {
@@ -119,7 +103,7 @@ struct DataValuesProperties {
             case .utf16(let order):
                 text.utf16.flatMap { unit in
                     let bytes = [UInt8(unit >> 8), UInt8(unit & 0xFF)]
-                    return order == .big ? bytes : bytes.reversed()
+                    return order == .bigEndian ? bytes : bytes.reversed()
                 }
         }
     }
@@ -144,7 +128,8 @@ struct DataValuesProperties {
 
             let text = Self.encode(before + word + after, encoding)
             let end = garbage.map { Self.encode("\0", encoding) + $0 } ?? []
-            #expect(Self.slice(text + end, skipping: skipped).text(encoding: encoding) == word)
+            #expect(
+                Self.slice(text + end, skipping: skipped).bytes.text(encoding: encoding) == word)
 
             try tc.event(garbage == nil ? "ends at the end" : "ends at a NUL")
             if zip(text, text.dropFirst()).contains(where: { $0 == 0 && $1 == 0 }) {
@@ -153,11 +138,64 @@ struct DataValuesProperties {
         }
     }
 
+    /// A search for a byte gives the first place at or after the start that has the value, and
+    /// nothing if the start is not inside the span
+    @Test(.hegel(testCases: 2_000))
+    func byteIsFoundAtItsFirstPlace() throws {
+        try property(reaching: ["found", "found after another", "not found", "outside"]) { tc in
+            // Two values make most bytes occur often
+            let bytes = try tc.draw(
+                .array(of: Gen<UInt8>.element(of: [0, 7]), count: 0...24), named: "bytes")
+            let byte = try tc.draw(Gen<UInt8>.element(of: [0, 7]), named: "byte")
+            let start = try tc.draw(Self.offsets(size: bytes.count), named: "start")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+
+            let data = Self.slice(bytes, skipping: skipped)
+            let found = data.bytes.offset(of: byte, from: start)
+
+            #expect(found == bytes.indices.first { $0 >= start && start >= 0 && bytes[$0] == byte })
+            if !bytes.indices.contains(start) {
+                try tc.event("outside")
+            } else if let found {
+                try tc.event(bytes[..<found].contains(byte) ? "found after another" : "found")
+            } else {
+                try tc.event("not found")
+            }
+        }
+    }
+
+    /// A field in a span has the same text as a copy of its bytes, and a field that is not inside
+    /// the span has none
+    @Test(.hegel(testCases: 2_000))
+    func textOfFieldIsTextOfItsBytes() throws {
+        try property(reaching: ["text", "no text", "outside"]) { tc in
+            let encoding = try tc.draw(Self.encodings, named: "encoding")
+            let byte = Gen<UInt8>.oneOf(
+                .element(of: [0x41, 0x20, 0x00, 0xC3, 0xA9, 0xD8, 0xDC, 0xFF]),
+                .integer(in: 0...255))
+            let bytes = try tc.draw(.array(of: byte, count: 0...24), named: "bytes")
+            let offset = try tc.draw(Self.offsets(size: bytes.count), named: "offset")
+            let count = try tc.draw(Self.offsets(size: bytes.count), named: "count")
+            let skipped = try tc.draw(.int(in: 0...3), named: "skipped")
+
+            let data = Self.slice(bytes, skipping: skipped)
+            let text = data.bytes.text(at: offset, count: count, encoding: encoding)
+
+            let (end, overflows) = offset.addingReportingOverflow(count)
+            guard offset >= 0, count >= 0, !overflows, end <= bytes.count else {
+                #expect(text == nil)
+                return try tc.event("outside")
+            }
+            #expect(text == Data(bytes[offset..<end]).bytes.text(encoding: encoding))
+            try tc.event(text == nil ? "no text" : "text")
+        }
+    }
+
     /// The text in UTF-16 before the first NUL, as the standard library reads it.
     static func referenceText(_ bytes: [UInt8], _ order: ByteOrder) -> String? {
         let units = stride(from: 0, to: bytes.count - 1, by: 2).map { offset in
             let (first, second) = (UInt16(bytes[offset]), UInt16(bytes[offset + 1]))
-            return order == .big ? first << 8 | second : second << 8 | first
+            return order == .bigEndian ? first << 8 | second : second << 8 | first
         }
         let text = units.prefix { $0 != 0 }
         let isCut = text.count == units.count && !bytes.count.isMultiple(of: 2)
@@ -175,7 +213,7 @@ struct DataValuesProperties {
                 .element(of: [0x41, 0x20, 0x00, 0xC3, 0xA9, 0xD8, 0xDC, 0xFF]),
                 .integer(in: 0...255))
             let bytes = try tc.draw(.array(of: byte, count: 0...24), named: "bytes")
-            let text = Data(bytes).text(encoding: encoding)
+            let text = Data(bytes).bytes.text(encoding: encoding)
 
             if let text {
                 #expect(!text.isEmpty)

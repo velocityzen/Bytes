@@ -67,10 +67,10 @@ let benchmarks: @Sendable () -> Void = {
     }
 
     benchmarkFile("read an integer") { url in
-        blackHole(try withSection(url) { $0.integer(UInt32.self, at: 8, order: .big) })
+        blackHole(try withSection(url) { $0.integer(UInt32.self, at: 8, order: .bigEndian) })
     }
     benchmarkMemory("read an integer") { section in
-        blackHole(try section.integer(UInt32.self, at: 8, order: .big).get())
+        blackHole(try section.integer(UInt32.self, at: 8, order: .bigEndian).get())
     }
 
     benchmarkFile("list 1,000 chunks", scaling: .one) { url in

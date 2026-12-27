@@ -30,7 +30,7 @@ extension Result {
     /// ```swift
     /// let width = file
     ///     .chunk(named: "IHDR", layout: .png, from: 8)
-    ///     .mapFound { header in header.integer(UInt32.self, at: 0, order: .big) }
+    ///     .mapFound { header in header.integer(UInt32.self, at: 0, order: .bigEndian) }
     /// ```
     ///
     /// If the next step can also find nothing, use ``flatMapFound(_:)``.

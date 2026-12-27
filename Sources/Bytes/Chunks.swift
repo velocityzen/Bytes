@@ -1,7 +1,8 @@
 /// A part of a file that has a name and a length.
 ///
 /// Many media formats are a sequence of such parts. PNG and RIFF call them chunks, MP4 calls them
-/// boxes, and QuickTime calls them atoms. This library calls all of them chunks.
+/// boxes, and QuickTime calls them atoms. JPEG has segments, FLAC has blocks, and Matroska has
+/// elements. This library calls all of them chunks.
 ///
 /// To get the chunks of a section, use ``ByteSection/chunks(layout:from:until:)``.
 public struct Chunk {
@@ -12,6 +13,8 @@ public struct Chunk {
 }
 
 /// The way in which a format stores the name and the length of each chunk.
+///
+/// To read a format with another layout, use ``unfold(from:until:_:)``.
 public enum ChunkLayout: Sendable {
     /// The layout of ISO media files, such as MP4, MOV and HEIC.
     ///
@@ -31,6 +34,10 @@ public enum ChunkLayout: Sendable {
     /// visible ASCII characters or spaces, they are the name of a chunk. So in the rare case that
     /// the sound starts with such bytes, the `data` chunk is empty. It is also empty if fewer than
     /// four bytes are left.
+    ///
+    /// A length of `0xFFFFFFFF` means that the real length is not known or does not fit, as in RF64
+    /// files with more than 4 GB of sound. The chunk then continues to the end of the section, so
+    /// the list does not contain the chunks after it.
     case riff
     /// The layout of IFF files, such as AIFF.
     ///
@@ -43,6 +50,54 @@ public enum ChunkLayout: Sendable {
     /// The length comes first, then the name. The length is big-endian and includes only the
     /// content. A checksum of four bytes follows the content. The library does not use it.
     case png
+    /// The layout of CAF files, the Core Audio Format of Apple. The first chunk is at offset 8.
+    ///
+    /// The name comes first, then the length. The length is big-endian, has eight bytes and does
+    /// not include the header. A length of -1 means that the chunk continues to the end of the
+    /// section.
+    case caf
+    /// The layout of MIDI files.
+    ///
+    /// The name comes first, then the length. The length is big-endian and does not include the
+    /// header. Nothing follows the content.
+    case midi
+    /// The layout of ICNS files, which contain the icons of Apple apps. The first chunk is at
+    /// offset 8.
+    ///
+    /// The name comes first, then the length. The length is big-endian and includes the header.
+    case icns
+    /// The layout of JPEG files.
+    ///
+    /// The name is a marker of two bytes, such as `ChunkName(code: 0xFFE1)` for Exif data. The
+    /// length is big-endian, has two bytes and does not include the marker. The content does not
+    /// include the length. A marker that has no length, such as the start of the image, has no
+    /// content. Before a marker, a file can have up to 12 filling bytes with the value `0xFF`.
+    ///
+    /// The file does not contain the length of the compressed image. So the first `0xFFDA` chunk,
+    /// which starts the image, continues to the end of the section.
+    case jpeg
+    /// The layout of the metadata in FLAC files. The first chunk is at offset 4.
+    ///
+    /// The name is the number of the block type, such as `ChunkName(code: 4)` for the comments. The
+    /// length is big-endian, has three bytes and does not include the header. The list ends at the
+    /// block that is marked as the last one, because the sound follows it.
+    case flac
+    /// The layout of Matroska and WebM files, which is called EBML.
+    ///
+    /// The name is a number of one to four bytes, such as `ChunkName(code: 0x1654AE6B)` for the
+    /// tracks. The length has one to eight bytes and does not include the header. If the length is
+    /// unknown, as in a live recording, the chunk continues to the end of the section.
+    case ebml
+
+    /// The number of bytes in the shortest header.
+    fileprivate var shortestHeader: Int {
+        switch self {
+            case .jpeg, .ebml: 2
+            case .flac: 4
+            case .iso, .riff, .iff, .png, .midi, .icns: 8
+            case .caf: 12
+        }
+    }
 }
 
 extension ByteSection {
@@ -74,7 +129,7 @@ extension ByteSection {
         unfold(from: offset, until: isLast) { offset in
             // If too few bytes are left for a header, they are padding, or the zeros at the end
             // of a QuickTime list
-            offset <= lastChunkOffset
+            offset <= lastChunkOffset(layout)
                 ? chunk(layout, at: offset).map(Optional.some) : .success(nil)
         }
     }
@@ -103,7 +158,7 @@ extension ByteSection {
     ) -> Result<ByteSection?, ByteReaderError> {
         // This does not use `chunks`, because it needs no array of the chunks before the match
         var offset = offset
-        while offset <= lastChunkOffset {
+        while offset <= lastChunkOffset(layout) {
             switch chunk(layout, at: offset) {
                 case .failure(let error): return .failure(error)
                 case .success(let (chunk, _)) where chunk.name == name:
@@ -139,8 +194,8 @@ extension ByteSection {
     ///
     /// The value is at least -1, also in a section that is too short for a header. So a negative
     /// offset always leads to a read, which fails, and never looks like the end of the chunks.
-    private var lastChunkOffset: Int {
-        max(-1, size - 8)
+    private func lastChunkOffset(_ layout: ChunkLayout) -> Int {
+        max(-1, size - layout.shortestHeader)
     }
 
     /// Reads the header of the chunk at `offset`.
@@ -151,8 +206,15 @@ extension ByteSection {
     > {
         // Two switches, because the compiler does not specialize a chain of `Result` functions here,
         // and a file can have very many chunks
-        let header = decode(at: offset, upTo: 16) {
-            ChunkExtent($0, layout, available: size - offset)
+        let header = decode(at: offset, upTo: 16) { bytes in
+            // This can overflow for an offset that is not valid, for which no closure runs
+            let available = size - offset
+            return switch layout {
+                case .jpeg: ChunkExtent(jpeg: bytes, available: available)
+                case .flac: ChunkExtent(flac: bytes, available: available)
+                case .ebml: ChunkExtent(ebml: bytes, available: available)
+                default: ChunkExtent(bytes, layout, available: available)
+            }
         }
         let extent: ChunkExtent
         switch header {
@@ -178,15 +240,16 @@ private struct ChunkExtent {
     let header: Int
     /// The size of the content.
     let content: Int
-    /// The size of the padding or the checksum that follows the content.
+    /// The size of what follows the content, such as padding or a checksum.
     let trailer: Int
 
-    /// Decodes the header of a chunk in a section that has `available` bytes from there.
+    /// Decodes a header with a name of four characters, in a section that has `available` bytes
+    /// from there.
     ///
     /// Returns `nil` if the header is not complete. The content can be longer than the section, or
     /// have a negative size.
     init?(_ bytes: RawSpan, _ layout: ChunkLayout, available: Int) {
-        let isNameFirst = layout == .riff || layout == .iff
+        let isNameFirst = layout != .iso && layout != .png
         let order: ByteOrder = layout == .riff ? .littleEndian : .bigEndian
         guard let name = bytes.name(at: isNameFirst ? 0 : 4),
             let length = bytes.integer(UInt32.self, at: isNameFirst ? 4 : 0, order: order)
@@ -210,8 +273,17 @@ private struct ChunkExtent {
                 }
                 header = 16
                 content = long - header
-            case .iso: content -= header
+            case .iso, .icns: content -= header
             case .png: trailer = 4
+            case .caf:
+                guard let long = bytes.integer(Int64.self, at: 4, order: .bigEndian) else {
+                    return nil
+                }
+                header = 12
+                // Minus one means that the chunk continues to the end
+                content = long == -1 ? available - header : Int(clamping: long)
+            // The real length does not fit into 32 bits
+            case .riff where length == .max: content = available - header
             // If no chunk follows a `data` chunk without a length, it contains the sound of a
             // recording that was interrupted
             case .riff
@@ -221,11 +293,73 @@ private struct ChunkExtent {
             case .riff, .iff:
                 content = min(content, available - header)
                 trailer = content % 2
+            default: break
         }
         self.name = name
         self.header = header
         self.content = content
         self.trailer = trailer
+    }
+
+    /// Decodes the marker and the length of a segment in a JPEG file.
+    init?(jpeg bytes: RawSpan, available: Int) {
+        // A marker starts with the byte FF, and more bytes with this value can come before it
+        guard let place = bytes.byteOffsets.first(where: { bytes[$0] != 0xFF }), place > 0 else {
+            return nil
+        }
+        let marker = bytes[place]
+        name = ChunkName(code: 0xFF00 | UInt32(marker))
+        trailer = 0
+        // These markers have no length
+        if marker == 0x01 || (0xD0...0xD9).contains(marker) {
+            header = place + 1
+            content = 0
+            return
+        }
+        guard let length = bytes.integer(UInt16.self, at: place + 1, order: .bigEndian) else {
+            return nil
+        }
+        header = place + 3
+        content = marker == 0xDA ? available - header : Int(length) - 2
+    }
+
+    /// Decodes the header of a metadata block in a FLAC file.
+    init?(flac bytes: RawSpan, available: Int) {
+        guard let length = bytes.integer(at: 1, count: 3, order: .bigEndian) else {
+            return nil
+        }
+        // The first bit marks the last block, and the sound follows that block
+        let isLast = bytes[0] & 0x80 != 0
+        name = ChunkName(code: UInt32(bytes[0] & 0x7F))
+        header = 4
+        content = length
+        trailer = isLast ? available - header - content : 0
+    }
+
+    /// Decodes the header of an element in a Matroska file.
+    init?(ebml bytes: RawSpan, available: Int) {
+        // The number of zero bits at the start of a number tells how many bytes follow the first
+        let nameCount = bytes[0].leadingZeroBitCount + 1
+        guard nameCount <= 4, nameCount < bytes.byteCount,
+            let code = bytes.integer(at: 0, count: nameCount, order: .bigEndian)
+        else {
+            return nil
+        }
+        let lengthCount = bytes[nameCount].leadingZeroBitCount + 1
+        guard lengthCount <= 8, nameCount + lengthCount <= bytes.byteCount else {
+            return nil
+        }
+        // The bit that ends the zeros is not a part of the length, but it is a part of the name
+        var length = UInt64(bytes[nameCount]) & 0xFF >> lengthCount
+        for place in nameCount + 1..<nameCount + lengthCount {
+            length = length << 8 | UInt64(bytes[place])
+        }
+        name = ChunkName(code: UInt32(code))
+        header = nameCount + lengthCount
+        // If all bits are one, the length is unknown
+        let isUnknown = length == 1 << (7 * lengthCount) - 1
+        content = isUnknown ? available - header : Int(clamping: length)
+        trailer = 0
     }
 }
 

@@ -22,6 +22,7 @@ struct ChunkNameTests {
         #expect(name == ChunkName(text))
         #expect(name?.text == "©nam")
         #expect(ChunkName(code: 1).text == "\0\0\0\u{1}")
+        #expect("\(ChunkName(code: 0xA96E_616D)) \(ChunkName(code: 0xFFE1))" == "©nam 0xFFE1")
     }
 
     @Test(

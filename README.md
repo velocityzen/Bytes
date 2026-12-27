@@ -83,7 +83,22 @@ A read returns the bytes as `[UInt8]`.
 
 ## Find chunks and bytes
 
-Many formats are a sequence of parts that have a name and a length. Bytes calls all of them chunks. It supports the layouts of ISO media files (MP4, MOV, HEIC), RIFF files (WAV, AVI, WebP), IFF files (AIFF) and PNG files.
+Many formats are a sequence of parts that have a name and a length. Bytes calls all of them chunks. A layout tells how a format writes the name and the length:
+
+| Layout | Files | Offset of the first chunk |
+| --- | --- | --- |
+| `.iso` | MP4, MOV, HEIC | 0 |
+| `.riff` | WAV, AVI, WebP | 12 |
+| `.iff` | AIFF | 12 |
+| `.png` | PNG | 8 |
+| `.caf` | CAF | 8 |
+| `.midi` | MIDI | 0 |
+| `.icns` | ICNS | 8 |
+| `.jpeg` | JPEG | 0 |
+| `.flac` | FLAC | 4 |
+| `.ebml` | Matroska, WebM | 0 |
+
+In JPEG, FLAC and Matroska files, the name is a number. For example, the Exif data of a JPEG file is in the chunk `ChunkName(code: 0xFFE1)`.
 
 | Function | What it does |
 | --- | --- |
@@ -93,6 +108,34 @@ Many formats are a sequence of parts that have a name and a length. Bytes calls 
 | `lastOffset(of:)` | Finds the last place where a sequence of bytes occurs |
 
 A search reads a small part of the file at a time, so a large file takes no more memory than a small one.
+
+### Read a format with another layout
+
+You cannot add a case to `ChunkLayout`, but `unfold` reads any list in which each part tells where the next one starts. Your closure gets the offset of a part. It returns the part and the offset of the next one, or `nil` at the end of the list. This example lists the tags of a Flash video (FLV) file:
+
+```swift
+extension ByteSection {
+    func flashTags() -> Result<[(name: ChunkName, content: ByteSection)], ByteReaderError> {
+        // The first tag is at offset 13
+        unfold(from: 13) { offset in
+            guard offset < size else {
+                return .success(nil)
+            }
+            // A tag starts with a type of one byte and a length of three bytes
+            return integer(UInt32.self, at: offset, order: .bigEndian).flatMap { field in
+                let name = ChunkName(code: field >> 24)
+                let length = Int(field & 0xFF_FFFF)
+                // The header has 11 bytes, and four more bytes follow the content
+                return section(at: offset + 11, count: length).map { content in
+                    (value: (name, content), next: offset + 11 + length + 4)
+                }
+            }
+        }
+    }
+}
+```
+
+If the file is cut off in the middle of a tag, the result is the error `damaged`. To stop at one tag, use the `until` parameter of `unfold`.
 
 ## Decode values
 

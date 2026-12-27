@@ -8,6 +8,12 @@
 ///
 /// Each byte is one Latin-1 character. Most names use only ASCII, but some QuickTime names start
 /// with `©`. A name stores its bytes as one integer, so it is fast to compare two names.
+///
+/// In JPEG, FLAC and Matroska files, the name is a number. Use ``init(code:)`` for it:
+///
+/// ```swift
+/// let exif = file.chunk(named: ChunkName(code: 0xFFE1), layout: .jpeg)
+/// ```
 public struct ChunkName: Hashable, Sendable {
     /// The four bytes as a big-endian integer.
     ///
@@ -65,6 +71,10 @@ extension ChunkName: ExpressibleByStringLiteral {
 }
 
 extension ChunkName: CustomStringConvertible {
-    /// The name as a string of four Latin-1 characters.
-    public var description: String { text }
+    /// The name as a string of four Latin-1 characters, or as a hexadecimal number if one of them
+    /// is not visible.
+    public var description: String {
+        text.unicodeScalars.allSatisfy { (0x20...0x7E).contains($0.value) || $0.value > 0xA0 }
+            ? text : "0x" + String(code, radix: 16, uppercase: true)
+    }
 }

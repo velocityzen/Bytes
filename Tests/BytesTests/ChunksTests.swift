@@ -15,6 +15,16 @@ struct ChunksTests {
         #expect(try chunks.map { try $0.content.readAll().get() } == [[7], [1, 2, 3]])
     }
 
+    @Test("A recording of more than 4 GB, which has the largest length, has all of its bytes")
+    func largeRecording() throws {
+        let file = ByteReader(size: .max, limit: ByteReader.defaultLimit) { bytes, _ in
+            bytes.append(repeating: 0xFF, count: bytes.freeCapacity)
+            return .success(())
+        }
+        let chunks = try ByteSection(file).chunks(layout: .riff).get()
+        #expect(chunks.map(\.content.size) == [.max - 8])
+    }
+
     @Test("A large file with the chunks of 4 KB that ffmpeg writes is not over the limit")
     func manyChunks() {
         let header = [0, 0, 0x10, 0] + Array("IDAT".utf8)
@@ -44,6 +54,22 @@ struct ChunksTests {
             let chunks = try file(0xFF).chunks(layout: layout, from: .max - 9).get()
             #expect(chunks.map(\.content.size) == [1])
         }
+    }
+
+    @Test("The markers of a JPEG file that have no length have no content")
+    func markersWithoutLength() throws {
+        let file = ByteSection(ByteReader([0xFF, 0xD8, 0xFF, 0x01, 0xFF, 0xD0, 0xFF, 0xD9]))
+        let chunks = try file.chunks(layout: .jpeg).get()
+        #expect(chunks.map(\.name.code) == [0xFFD8, 0xFF01, 0xFFD0, 0xFFD9])
+        #expect(chunks.allSatisfy { $0.content.size == 0 })
+    }
+
+    @Test(
+        "A Matroska number that is too wide is damage",
+        arguments: [[0x08, 0, 0, 0, 1, 0x80], [0xEC, 0, 0, 0, 0, 0, 0, 0, 0, 0]] as [[UInt8]])
+    func tooWide(bytes: [UInt8]) {
+        let chunks = ByteSection(ByteReader(bytes)).chunks(layout: .ebml)
+        #expect(chunks.map(\.count) == .failure(.damaged))
     }
 
     @Test("Pieces that are larger together than any file are damage")
